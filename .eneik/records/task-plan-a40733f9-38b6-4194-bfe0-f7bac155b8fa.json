@@ -1,0 +1,439 @@
+{
+  "epics": [
+    {
+      "existingEpicId": null,
+      "title": "Ontology anonymisation: coded entity registry with blind leak-guard gate",
+      "jtbd": "When the factory operates on its 86 ontological entities, I want them referenced only by coded identifiers ENT-001..ENT-086 inside slots SLOT-00..SLOT-12, so that no real name can ever leak into code, prompts, logs or context and the operator can audit that guarantee mechanically.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complicated",
+      "sixSigmaMetric": "Zero blocked-name tokens detected by entity_leak_guard.py across all scanned artifacts per release (defect rate 0 per 10k scanned lines)",
+      "tocConstraintRef": "Anonymisation completeness gate: any single leak in prompts/logs/context blocks the whole release pipeline",
+      "sourceIndex": 0,
+      "requirements": [
+        "R1: Provide an authoritative anonymised ontology definition file listing exactly 86 entities coded ENT-001..ENT-086 and exactly 13 slot identifiers SLOT-00..SLOT-12, with each entity's tier assignment and base/max weights declared.",
+        "R2: Load that ontology definition into a backend registry service that resolves an entity by its coded id and slot without ever exposing a real name.",
+        "R3: Provide an executable leak-guard check (scripts/entity_leak_guard.py) that compares scanned content against a blind SHA-256 blocklist and exits non-zero when any blocked token is present.",
+        "R4: The leak guard must scan code, prompt templates, log output and assembled context payloads, not just the repository source tree.",
+        "R5: Wire the leak guard as a hard blocking gate into the pre-PR audit script and into the local verification runner so a failing guard prevents commit/PR creation.",
+        "R6: Falsification test proving the guard is not vacuous: an intentionally injected blocked hash token must be caught and the guard must return a non-zero exit code.",
+        "R7: The guard's blocklist must be stored only as SHA-256 digests so the guard itself contains zero real names; hashing must be salted consistently and documented.",
+        "R8: Any leak-guard failure must emit an actionable message naming the offending file and line without printing the blocked value itself."
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Author the anonymised ontology source content (86 entities, 13 slots)",
+          "roleTag": "BARCAN-TAG-08",
+          "jtbd": "When implementing the ontology base for this epic, I want the real initial registry content committed as structured data, so that the coded entity registry can be exercised with genuine client-domain material instead of placeholders.",
+          "acceptanceCriteria": "Given the committed ontology file, When it is parsed, Then it contains exactly 86 entity records with ids ENT-001..ENT-086 and exactly 13 slot records SLOT-00..SLOT-12 with no duplicate or missing identifiers.\nGiven any entity record, When its fields are inspected, Then it carries a tier (T1/T2/T3), a base weight, a max weight and a slot reference, and contains no human-readable real name.\nGiven the file, When all string values are hashed and compared against the known blocked digest set, Then zero matches are found.\nGiven a malformed file missing one entity id, When validation runs, Then it fails with a message naming the missing id.",
+          "leanValue": "essential",
+          "cynefinDomain": "clear",
+          "tocConstraintRef": "Content availability: an empty or placeholder registry blocks every downstream weighting and ranking slice",
+          "sixSigmaMetric": "100% of 86 entity ids and 13 slot ids present and schema-valid on first validation run",
+          "hasUi": false,
+          "requirementRefs": ["R1"]
+        },
+        {
+          "title": "Blind SHA-256 leak guard scanner and digest blocklist",
+          "roleTag": "BARCAN-TAG-07",
+          "jtbd": "When implementing leak prevention for this epic, I want a scanner that only ever holds salted digests, so that the guard itself cannot become the leak and anonymisation is enforced rather than promised.",
+          "acceptanceCriteria": "Given a file containing an injected blocked token, When the guard scans it, Then it reports the file and line and exits with a non-zero status.\nGiven a clean repository state, When the guard runs, Then it exits zero and prints a scanned-artifact summary.\nGiven the guard's own source and blocklist, When searched for plaintext blocked names, Then none are present and only salted SHA-256 digests are stored.\nGiven a scan target that does not exist, When the guard runs, Then it fails loudly with a non-zero status instead of silently passing.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "False-negative risk in the digest comparison blocks the credibility of the whole anonymisation claim",
+          "sixSigmaMetric": "Guard detects 100% of injected blocked tokens in the falsification suite with zero false negatives",
+          "hasUi": false,
+          "requirementRefs": ["R3", "R6", "R7", "R8"]
+        },
+        {
+          "title": "Registry service resolving coded entities and slots",
+          "roleTag": "BARCAN-TAG-02",
+          "jtbd": "When implementing registry lookup for this epic, I want entity and slot resolution keyed only by coded identifiers, so that downstream weighting and ranking code has no path to a real name.",
+          "acceptanceCriteria": "Given a coded id ENT-042, When the registry is queried, Then it returns that entity's slot, tier and weights and no personal or real name field.\nGiven an unknown coded id, When the registry is queried, Then it returns a not-found result rather than an exception or a null dereference.\nGiven the registry is loaded, When all resolvable ids are enumerated, Then the set equals ENT-001..ENT-086 exactly.\nGiven a concurrent read of the same entity, When two callers query simultaneously, Then both receive identical immutable results.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Registry load and lookup latency constrains orchestration throughput",
+          "sixSigmaMetric": "Registry lookup p99 under 20 ms with 100% id-set completeness",
+          "hasUi": false,
+          "requirementRefs": ["R2"]
+        },
+        {
+          "title": "Leak guard as blocking gate in audit and local verification",
+          "roleTag": "BARCAN-TAG-05",
+          "jtbd": "When wiring the anonymisation gate for this epic, I want it enforced automatically at audit and local verification time, so that a leak cannot reach a pull request regardless of operator diligence.",
+          "acceptanceCriteria": "Given a branch containing an injected blocked token, When the pre-PR audit runs, Then it fails and no pull request is created.\nGiven the local verification runner, When it executes, Then the leak guard runs as a mandatory stage and its failure aborts the run with a non-zero exit code.\nGiven a successful run, When the audit completes, Then the guard result is recorded in the run log with the count of scanned artifacts.\nGiven the guard stage is temporarily disabled in configuration, When verification runs, Then it warns explicitly that anonymisation is unenforced.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Manual-only enforcement is the bottleneck: every unautomated step is a bypass route",
+          "sixSigmaMetric": "100% of PR creation attempts blocked when a seeded leak is present (verified over 10 consecutive runs)",
+          "hasUi": false,
+          "requirementRefs": ["R4", "R5"]
+        },
+        {
+          "title": "QA pyramid for anonymisation and leak-guard gate",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When verifying anonymisation for this epic, I want unit, integration and end-to-end coverage of the registry and the guard gate, so that the zero-leak guarantee is demonstrated rather than asserted.",
+          "acceptanceCriteria": "Given the pure hashing and matching logic, When unit tests run, Then salted digest comparison, malformed-line handling and exit-code mapping are covered including the injected-token falsification case.\nGiven the registry and audit integration, When integration tests run, Then a fixture branch with a seeded blocked token produces a blocked PR outcome and a clean branch produces an allowed one.\nGiven the end-to-end operator journey, When the local verification runner is executed on a repository containing a leak, Then the run aborts before commit and the operator sees the offending file and line without the blocked value being printed.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Untested gate is indistinguishable from a missing gate",
+          "sixSigmaMetric": "Branch coverage of guard decision paths at or above 90% with zero flaky runs over 20 executions",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R2", "R3", "R5", "R6", "R8"]
+        }
+      ]
+    },
+    {
+      "existingEpicId": null,
+      "title": "Three-tier weighted pattern engine with effective_weight resolution",
+      "jtbd": "When the factory ranks competing patterns and entities, I want each one weighted by a computed effective weight honouring the T1/T2/T3 hierarchy and hard caps, so that current knowledge outranks legacy material and the ranking is defensible and reproducible.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complicated",
+      "sixSigmaMetric": "100% of weight resolutions satisfy effective_weight = min(max_weight, base_weight * runtime_multiplier) with zero cap violations across the regression suite",
+      "tocConstraintRef": "Weight-resolution determinism: any inconsistency between tiers invalidates all downstream ranking decisions",
+      "sourceIndex": 0,
+      "requirements": [
+        "R1: Compute effective_weight as min(max_weight, base_weight * runtime_multiplier) for every entity and pattern, with the formula implemented in exactly one place.",
+        "R2: Enforce tier T3 with base weight 5.0 and ceiling 8.0 such that T3 entities dominate T2 and T1 in any ranking of comparable items.",
+        "R3: Enforce transitional tier T2 with base weight 2.5 and ceiling 4.0, and floor tier T1 with base weight 1.0 and hard ceiling 1.5.",
+        "R4: Prove by falsification test that T1 can never exceed 1.5 under any runtime_multiplier value, including extreme and adversarial multipliers.",
+        "R5: Reject or clamp invalid inputs (negative multiplier, missing tier, unknown tier) deterministically rather than propagating NaN or unbounded values.",
+        "R6: Persist each entity's tier, base weight, max weight and computed effective weight so that rankings are reproducible from stored state.",
+        "R7: Provide an operator-facing read model of computed weights per tier so that the hierarchy can be inspected and questioned."
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Persist tiered weight model for entities and patterns",
+          "roleTag": "BARCAN-TAG-08",
+          "jtbd": "When implementing weight storage for this epic, I want a schema that records tier, base weight, ceiling and computed effective weight, so that every ranking decision can be reproduced from stored state.",
+          "acceptanceCriteria": "Given the migration is applied, When an entity is stored, Then its tier, base weight, max weight and timestamp are persisted with a constraint that base weight does not exceed max weight.\nGiven a stored T1 entity, When its max weight column is read, Then the value is exactly 1.5 and a constraint rejects any higher value.\nGiven a recomputation run, When effective weights are written, Then the previous value is retained as history rather than silently overwritten.\nGiven the persistence layer is unavailable, When a resolution is requested, Then the caller receives an explicit failure rather than a stale value.",
+          "leanValue": "essential",
+          "cynefinDomain": "clear",
+          "tocConstraintRef": "Schema-level cap enforcement is the cheapest place to prevent an unbounded T1 weight",
+          "sixSigmaMetric": "Zero successful inserts violating tier ceilings across 10k generated fixtures",
+          "hasUi": false,
+          "requirementRefs": ["R3", "R6"]
+        },
+        {
+          "title": "Single effective_weight calculator with tier caps and input validation",
+          "roleTag": "BARCAN-TAG-02",
+          "jtbd": "When implementing weight computation for this epic, I want one canonical calculator that clamps and validates input, so that no tier can escape its ceiling through any code path.",
+          "acceptanceCriteria": "Given a T3 entity with base 5.0 and multiplier 10, When effective weight is computed, Then the result is 8.0.\nGiven a T1 entity with base 1.0 and any multiplier including 1e9, When effective weight is computed, Then the result never exceeds 1.5.\nGiven a negative or missing multiplier, When computation is requested, Then a typed validation error is returned and no value is persisted.\nGiven the same inputs computed twice, When results are compared, Then they are bit-identical and no floating-point drift is observed.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Duplicate weight formulas across modules are the primary defect source",
+          "sixSigmaMetric": "Property-test pass rate of 100% over 1e6 generated (tier, base, multiplier) tuples with zero ceiling violations",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R2", "R3", "R4", "R5"]
+        },
+        {
+          "title": "Shared read contract for effective weights and tier hierarchy",
+          "roleTag": "BARCAN-TAG-12",
+          "jtbd": "When coordinating backend and operator UI work for this epic, I want a fixed contract for weight read models, so that both sides build against one shape instead of negotiating during implementation.",
+          "acceptanceCriteria": "Given the published contract, When a consumer requests weights for a tier, Then the response shape is a list of objects each carrying coded entity id, slot, tier, base weight, max weight and effective weight.\nGiven the contract, When an error case is described, Then it names status codes for unknown tier, invalid multiplier and unavailable datastore.\nGiven a contract change proposal, When it is reviewed, Then any breaking change requires a versioned path rather than an in-place edit.\nGiven the contract document, When a frontend developer reads it, Then no field requires knowledge of a real entity name.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Unfixed response shape causes rework cost multiplied across both parallel slices",
+          "sixSigmaMetric": "Zero contract deviations detected by schema validation in the backend and frontend test suites",
+          "hasUi": false,
+          "requirementRefs": ["R7"]
+        },
+        {
+          "title": "Operator read model for effective weights per tier",
+          "roleTag": "BARCAN-TAG-02",
+          "jtbd": "When implementing weight inspection for this epic, I want a queryable read model that returns computed weights per tier, so that the hierarchy can be inspected and challenged by the operator.",
+          "acceptanceCriteria": "Given stored entities across all three tiers, When the read model is queried, Then results are grouped by tier and sorted by effective weight descending.\nGiven a tier with no entities, When it is queried, Then an empty collection is returned with the tier echoed rather than an error.\nGiven a large registry, When the read model is queried, Then the response is produced without loading all history rows.\nGiven a request for an unknown tier, When it is processed, Then a 400-range contract-conformant error is returned.",
+          "leanValue": "valuable",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Inspection latency blocks operator trust in the ranking",
+          "sixSigmaMetric": "Read-model response time p95 under 150 ms for the full 86-entity registry",
+          "hasUi": false,
+          "requirementRefs": ["R7", "R6"]
+        },
+        {
+          "title": "Weight inspector view in the operator UI",
+          "roleTag": "BARCAN-TAG-11",
+          "jtbd": "When implementing the weight inspector for this epic, I want a browser view of the tier hierarchy, so that a reviewer can see at a glance that T3 outranks T2 and T2 outranks T1.",
+          "acceptanceCriteria": "Given the inspector page, When it loads, Then each tier renders with its ceiling and every entity shows its computed effective weight.\nGiven a mobile viewport of 375 px width, When the inspector is rendered, Then tier groups stack vertically with no horizontal scrolling and all values remain legible.\nGiven a slow response, When the page is loading, Then a progress indicator is displayed and, on failure, an error message with a retry action appears while the last requested filter is preserved.\nGiven keyboard-only navigation, When the operator tabs through the inspector, Then focus is visible, controls are labelled and text contrast meets WCAG 2.1 AA 4.5:1.",
+          "leanValue": "valuable",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Unreadable hierarchy hides tier inversions until they reach production ranking",
+          "sixSigmaMetric": "Zero contrast violations from automated axe checks and 100% of tier rows rendering on first load",
+          "hasUi": true,
+          "requirementRefs": ["R7"]
+        },
+        {
+          "title": "QA pyramid for weighted pattern engine",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When verifying the weighting engine for this epic, I want unit, integration and end-to-end falsification coverage, so that the tier hierarchy is proven rather than declared.",
+          "acceptanceCriteria": "Given the pure calculator, When unit tests run, Then property-based cases assert T1 never exceeds 1.5, T2 never exceeds 4.0 and T3 never exceeds 8.0 under adversarial multipliers.\nGiven persistence and API layers, When integration tests run, Then stored effective weights match recomputed values and schema constraints reject over-ceiling inserts.\nGiven the operator journey, When the inspector is driven end-to-end against seeded data, Then the displayed ordering shows T3 above T2 above T1 for comparable items.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "The T1-ceiling falsification test is the single highest-value guard against silent ranking corruption",
+          "sixSigmaMetric": "Zero failing cases in the tier-ceiling falsification suite across 1e6 generated inputs",
+          "hasUi": true,
+          "requirementRefs": ["R1", "R2", "R3", "R4", "R5", "R6"]
+        }
+      ]
+    },
+    {
+      "existingEpicId": null,
+      "title": "Memorilla K=16 memory ranking by effective_weight",
+      "jtbd": "When the factory retrieves context from its Memorilla memory, I want the 16 slots ranked by effective weight before selection, so that the most relevant and currently-weighted knowledge reaches the worker instead of an arbitrary slice.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complex",
+      "sixSigmaMetric": "Retrieval relevance lift of at least 20% on the memorilla evaluation set versus unweighted baseline, with stable ranking across repeated runs",
+      "tocConstraintRef": "K=16 slot budget: a wrong slot evicted costs the worker its most relevant context",
+      "sourceIndex": 0,
+      "requirements": [
+        "R1: The Memorilla retrieval service must select exactly 16 slots (K=16) per retrieval, ranked by entity effective_weight as the primary key.",
+        "R2: Ties in effective_weight must be broken by an explicit, documented deterministic secondary rule so that repeated retrieval on identical state yields identical slot sets.",
+        "R3: Retrieval must record which slots were selected and why (weights and tie-breaks) for later audit and calibration.",
+        "R4: When fewer than 16 candidate slots contain relevant content, the service must return the smaller set rather than padding with irrelevant slots.",
+        "R5: When a slot's content cannot be loaded, retrieval must continue with the remaining slots and mark the failure rather than aborting the whole retrieval.",
+        "R6: Retrieval results must be exposed for inspection so the operator can compare a weighted ranking against the previous unweighted behaviour."
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "K=16 weighted retrieval selection in the memory service",
+          "roleTag": "BARCAN-TAG-04",
+          "jtbd": "When implementing weighted memory retrieval for this epic, I want slot selection driven by effective_weight with a deterministic tie-break, so that the K=16 budget is filled with the most valuable knowledge every time.",
+          "acceptanceCriteria": "Given 40 candidate slots with distinct weights, When retrieval runs, Then exactly 16 are returned in descending effective_weight order.\nGiven identical memory state and query, When retrieval runs twice, Then the returned slot sets are identical, including tie order.\nGiven only 7 relevant slots, When retrieval runs, Then 7 are returned and no irrelevant slot is substituted.\nGiven one slot whose content fails to load, When retrieval runs, Then the other slots are still returned and the failed slot id is recorded.",
+          "leanValue": "essential",
+          "cynefinDomain": "complex",
+          "tocConstraintRef": "Tie-break determinism is the fragile point where weighted retrieval becomes non-reproducible",
+          "sixSigmaMetric": "Retrieval determinism 100% over 1000 repeated runs on identical state",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R2", "R4", "R5"]
+        },
+        {
+          "title": "Persist retrieval decisions for audit and calibration",
+          "roleTag": "BARCAN-TAG-08",
+          "jtbd": "When implementing retrieval telemetry for this epic, I want every selection stored with its weights, so that later calibration and A/B comparison have real evidence to work from.",
+          "acceptanceCriteria": "Given a retrieval run, When it completes, Then a record is stored containing the selected slot ids, their effective weights and the tie-break applied.\nGiven a failed slot load, When the run record is written, Then it includes the failed slot id and the run is marked degraded rather than failed.\nGiven the stored history, When a query filters by run id, Then all selections for that run are returned in weight order.\nGiven retention limits, When old records exceed the window, Then they are purged without breaking referential integrity of newer runs.",
+          "leanValue": "valuable",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Without stored selection evidence, calibration would be guesswork",
+          "sixSigmaMetric": "100% of retrieval runs produce a complete, queryable decision record",
+          "hasUi": false,
+          "requirementRefs": ["R3", "R5"]
+        },
+        {
+          "title": "Retrieval inspection endpoint for weighted versus unweighted comparison",
+          "roleTag": "BARCAN-TAG-02",
+          "jtbd": "When implementing retrieval inspection for this epic, I want to fetch a run's ranked slots through the backend, so that the operator UI can compare weighted and unweighted outcomes.",
+          "acceptanceCriteria": "Given a run id, When the endpoint is queried, Then it returns the ranked slots with weights and the tie-break description.\nGiven a run id that does not exist, When it is queried, Then a 404-range contract-conformant response is returned.\nGiven a history query, When a limit is provided, Then at most that many runs are returned with a stable sort.\nGiven an unauthenticated caller, When the endpoint is called, Then access is denied before any run data is read.",
+          "leanValue": "valuable",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Opaque retrieval makes ranking regressions invisible until evaluation scores drop",
+          "sixSigmaMetric": "Endpoint availability 99.9% in integration runs with p95 latency under 200 ms",
+          "hasUi": false,
+          "requirementRefs": ["R3", "R6"]
+        },
+        {
+          "title": "QA pyramid for Memorilla weighted ranking",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When verifying memory ranking for this epic, I want unit, integration and end-to-end coverage of weighted selection, so that retrieval quality claims rest on tests rather than intuition.",
+          "acceptanceCriteria": "Given ranking and tie-break logic, When unit tests run, Then ordering, tie handling, under-filled candidate sets and failed-slot tolerance are each asserted.\nGiven the memory service and datastore, When integration tests run, Then a seeded 40-slot corpus yields the expected 16 slots and persisted decision records match the returned order.\nGiven the operator journey, When the inspection endpoint is queried end-to-end for a completed run, Then the response reflects the same ranking the worker received.",
+          "leanValue": "essential",
+          "cynefinDomain": "complex",
+          "tocConstraintRef": "Untested tie-break behaviour silently degrades retrieval in production",
+          "sixSigmaMetric": "Retrieval regression suite pass rate 100% with zero non-deterministic outcomes across 50 repeated runs",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R2", "R3", "R4", "R5", "R6"]
+        }
+      ]
+    },
+    {
+      "existingEpicId": null,
+      "title": "Orchestration logic improvements for the production pipeline",
+      "jtbd": "When a production run is launched, I want orchestration to sequence, retry and report each stage deterministically, so that runs complete predictably and a failed stage is visible and recoverable instead of silently stalling.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complicated",
+      "sixSigmaMetric": "Pipeline run success rate at or above 99% with zero silently stalled runs per 1000 executions",
+      "tocConstraintRef": "Orchestration stage transitions are the system-wide bottleneck: a stall here stops every worker at once",
+      "sourceIndex": 0,
+      "requirements": [
+        "R1: Orchestration must model each pipeline run as an explicit state machine with defined terminal and non-terminal states, and reject illegal transitions deterministically.",
+        "R2: Every stage transition must emit a durable event carrying run id, stage, outcome and duration so that a run's history is reconstructible after a crash.",
+        "R3: A failing stage must be retried according to an explicit bounded policy and, on exhaustion, fail the run with a diagnosable reason rather than hanging.",
+        "R4: Orchestration must detect stalled runs via a heartbeat or timeout and mark them failed rather than leaving them in a non-terminal state indefinitely.",
+        "R5: Runs must be resumable from the last persisted successful stage after a process restart, without re-executing completed side effects.",
+        "R6: The current state of any run must be queryable by the operator, including the last completed stage and the reason for failure.",
+        "R7: Orchestration must apply the tiered weighted ranking when choosing between competing candidate work items, reusing the single weight-resolution function rather than a second formula."
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Decision record for orchestration state machine and retry policy",
+          "roleTag": "BARCAN-TAG-09",
+          "jtbd": "When implementing orchestration for this epic, I want the state model and retry policy written down as a decision record first, so that implementation slices converge on one semantics instead of inventing parallel ones.",
+          "acceptanceCriteria": "Given the decision record, When the states and transitions are listed, Then every transition has a defined trigger and every state is marked terminal or non-terminal.\nGiven the record, When the retry policy is described, Then attempt counts, back-off shape and exhaustion behaviour are stated numerically.\nGiven the record, When resume-after-restart is described, Then idempotency requirements per stage are named explicitly.\nGiven a later implementation, When it contradicts the record, Then the contradiction is visible as a reviewable diff rather than an undocumented drift.",
+          "leanValue": "valuable",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Undocumented transition semantics is the root cause of duplicated orchestration logic",
+          "sixSigmaMetric": "Zero ambiguities flagged in review against the decision record checklist",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R3", "R5"]
+        },
+        {
+          "title": "Persist run and stage-transition history",
+          "roleTag": "BARCAN-TAG-08",
+          "jtbd": "When implementing run persistence for this epic, I want every transition durably recorded, so that resume, diagnosis and stall detection all read from one authoritative history.",
+          "acceptanceCriteria": "Given a run in progress, When a stage completes, Then a transition record is stored with run id, stage, outcome and duration in a single atomic write.\nGiven a process crash mid-stage, When the run is reloaded, Then it resumes from the last recorded successful stage and no completed stage is repeated.\nGiven a run with no heartbeat beyond the timeout, When the stall detector runs, Then the run is marked failed with a stall reason.\nGiven concurrent stage writes for the same run, When both attempt to persist, Then a compare-and-swap semantics prevents a lost update.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Lost-update on transition writes silently corrupts resume state",
+          "sixSigmaMetric": "Zero lost updates in 10k concurrent transition-write fixtures",
+          "hasUi": false,
+          "requirementRefs": ["R2", "R4", "R5"]
+        },
+        {
+          "title": "Orchestration engine with bounded retries and weighted candidate selection",
+          "roleTag": "BARCAN-TAG-02",
+          "jtbd": "When implementing the orchestration engine for this epic, I want stage execution, retry and candidate selection under one state machine, so that runs either complete or fail with a diagnosable reason and never hang.",
+          "acceptanceCriteria": "Given a stage that fails twice and then succeeds within policy, When the run proceeds, Then it continues and both attempts are recorded.\nGiven a stage that exhausts its retry budget, When the run is processed, Then the run fails with a reason naming the stage and attempt count.\nGiven multiple candidate work items, When the engine selects the next item, Then ordering follows the shared effective_weight function and no second formula exists in the codebase.\nGiven an illegal transition request, When it is submitted, Then it is rejected with a typed error and no state is persisted.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Retry exhaustion handling is where runs currently hang instead of failing",
+          "sixSigmaMetric": "Zero stalled runs across 1000 simulated failure scenarios",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R3", "R4", "R7"]
+        },
+        {
+          "title": "Shared run-status contract for operator surfaces",
+          "roleTag": "BARCAN-TAG-12",
+          "jtbd": "When coordinating backend and operator UI work for this epic, I want a fixed run-status contract, so that both sides build in parallel against one response shape.",
+          "acceptanceCriteria": "Given the contract, When a run status is requested, Then the response carries run id, current stage, last completed stage, attempt counts and failure reason when present.\nGiven the contract, When error conditions are described, Then status codes are named for unknown run, illegal transition and unavailable datastore.\nGiven a status poll, When no transition has occurred, Then the response is cheap and carries a monotonic version rather than full history.\nGiven the contract document, When a consumer reads it, Then no field references internal worker implementation details.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Two divergent status shapes double the observability work",
+          "sixSigmaMetric": "Zero schema deviations between contract and both consumer test suites",
+          "hasUi": false,
+          "requirementRefs": ["R6"]
+        },
+        {
+          "title": "Run status and control surface for the operator",
+          "roleTag": "BARCAN-TAG-11",
+          "jtbd": "When implementing the operator surface for this epic, I want a browser view of running and failed pipelines with retry and resume actions, so that the operator can see and unblock work without reading logs.",
+          "acceptanceCriteria": "Given the pipeline view, When it loads, Then each run shows its current stage, last completed stage and elapsed time, with failures visually distinct.\nGiven a failed run, When the operator triggers retry, Then a confirmation is required, the action shows progress, and the outcome is reported back visibly.\nGiven a mobile viewport of 375 px width, When the view is rendered, Then the run list stacks without horizontal scrolling and actions remain reachable.\nGiven keyboard-only use, When the operator navigates the run list and dialogs, Then focus is visible, destructive actions are confirmed, and text contrast meets WCAG 2.1 AA.",
+          "leanValue": "valuable",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Operator cannot unblock a stalled run without log access, which serialises recovery on one person",
+          "sixSigmaMetric": "Zero unlabelled interactive controls detected by automated accessibility checks on the run view",
+          "hasUi": true,
+          "requirementRefs": ["R6", "R3", "R5"]
+        },
+        {
+          "title": "QA pyramid for orchestration engine",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When verifying orchestration for this epic, I want unit, integration and end-to-end coverage of the state machine, retries and resume, so that predictable completion is a tested property rather than a hope.",
+          "acceptanceCriteria": "Given the state machine, When unit tests run, Then every legal transition and every illegal transition rejection is asserted, including retry-exhaustion paths.\nGiven persistence and engine together, When integration tests run, Then a simulated crash resumes from the last successful stage with no duplicated side effects, and a missed heartbeat marks the run failed.\nGiven the operator journey, When a run is started, failed and retried end-to-end through the operator surface, Then each state change is visible to the operator without page refresh ambiguity.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Resume-after-crash is the least-tested and highest-impact failure path",
+          "sixSigmaMetric": "Zero duplicated stage executions observed across 200 crash-resume integration runs",
+          "hasUi": true,
+          "requirementRefs": ["R1", "R2", "R3", "R4", "R5", "R6", "R7"]
+        }
+      ]
+    },
+    {
+      "existingEpicId": null,
+      "title": "LOCAL_AGY multi-worker pool quality, Shadow A/B polygon and weight calibration",
+      "jtbd": "When the factory dispatches work to many local worker agents, I want their output quality measured in a Shadow A/B polygon and the weighting calibrated automatically from that evidence, so that the operator knows which workers and weights are actually producing good work.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complex",
+      "sixSigmaMetric": "Worker quality discrimination of at least 0.8 rank correlation between Shadow A/B scores and independent human review, with calibration drift under 5% per cycle",
+      "tocConstraintRef": "Pool throughput versus quality: unbounded parallelism degrades output faster than it adds capacity",
+      "sourceIndex": 0,
+      "requirements": [
+        "R1: The LOCAL_AGY pool must manage worker registration, health, capacity and graceful drain without losing in-flight tasks.",
+        "R2: Task dispatch must respect per-worker concurrency limits and requeue work from a failed worker rather than dropping it.",
+        "R3: Provide a Shadow A/B polygon that runs the same task through two worker or weight configurations in parallel and records both outcomes under identical inputs.",
+        "R4: Score worker output with an explicit, reproducible rubric and store per-run scores linked to the worker, the entity weights used and the configuration under test.",
+        "R5: Automatically calibrate tier and entity weights from accumulated A/B evidence, bounded by the tier ceilings so calibration can never violate T1 at most 1.5, T2 at most 4.0 and T3 at most 8.0.",
+        "R6: Every calibration change must be reversible and recorded as a versioned adjustment with the evidence that justified it.",
+        "R7: Expose pool health, recent A/B outcomes and the current calibration version so the operator can tell whether the system is improving.",
+        "R8: State and instrument the client's actual outcome with Goal-Question-Metric: goal is higher-quality factory output per run; questions are whether worker output is improving over cycles and whether weight changes produce measurably better rankings; only metrics answering those questions are collected."
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Evidence baseline: pool telemetry and A/B run persistence",
+          "roleTag": "BARCAN-TAG-08",
+          "jtbd": "When implementing measurement storage for this epic, I want every pool dispatch and A/B outcome stored with its configuration, so that scoring and calibration operate on evidence rather than impressions.",
+          "acceptanceCriteria": "Given a dispatched task, When it completes or fails, Then a record stores worker id, duration, outcome and the configuration version in force.\nGiven a Shadow A/B run, When both arms finish, Then both outcomes are stored under the same correlation id with the identical task input reference.\nGiven a requeued task after worker failure, When it completes on another worker, Then both attempts are linked to one task identity.\nGiven a calibration cycle, When historical evidence is queried, Then only records from a complete configuration window are returned.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Unlinked attempt records make worker quality unattributable",
+          "sixSigmaMetric": "100% of dispatch attempts traceable to one task identity and one configuration version",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R2", "R4"]
+        },
+        {
+          "title": "LOCAL_AGY pool scheduler with health, capacity and requeue",
+          "roleTag": "BARCAN-TAG-02",
+          "jtbd": "When implementing the worker pool for this epic, I want dispatch bounded by per-worker capacity with automatic requeue on failure, so that the pool scales without dropping tasks.",
+          "acceptanceCriteria": "Given a worker at its concurrency limit, When a new task is dispatched, Then it waits rather than overloading that worker.\nGiven a worker that dies mid-task, When the pool detects the lost heartbeat, Then the task is requeued and executed elsewhere without duplication of committed side effects.\nGiven a drain request, When it is issued, Then no new tasks are accepted by that worker and in-flight tasks finish or are requeued.\nGiven a pool with zero healthy workers, When a task is submitted, Then the caller receives an explicit back-pressure response instead of an indefinite wait.",
+          "leanValue": "essential",
+          "cynefinDomain": "complex",
+          "tocConstraintRef": "Worker failure detection latency is the pool's real throughput ceiling",
+          "sixSigmaMetric": "Zero tasks lost across 500 simulated worker-kill scenarios",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R2"]
+        },
+        {
+          "title": "Shadow A/B polygon harness and reproducible scoring rubric",
+          "roleTag": "BARCAN-TAG-04",
+          "jtbd": "When implementing the A/B polygon for this epic, I want shadow execution with a deterministic rubric, so that worker quality comparisons are reproducible instead of anecdotal.",
+          "acceptanceCriteria": "Given a task submitted to the polygon, When the run executes, Then both arms receive byte-identical input and neither arm's output influences the other.\nGiven two completed arms, When scoring runs, Then each output receives rubric scores stored with worker id, weights used and rubric version.\nGiven the same stored outputs and rubric version, When scoring is repeated, Then scores are identical.\nGiven an arm that times out, When the polygon concludes, Then that arm is recorded as a failure with the timeout reason and the other arm's score is still persisted.",
+          "leanValue": "essential",
+          "cynefinDomain": "complex",
+          "tocConstraintRef": "Non-deterministic scoring destroys any ability to attribute quality differences to workers",
+          "sixSigmaMetric": "Score reproducibility 100% over 100 re-scorings of identical stored outputs",
+          "hasUi": false,
+          "requirementRefs": ["R3", "R4"]
+        },
+        {
+          "title": "Bounded automatic weight calibration from A/B evidence",
+          "roleTag": "BARCAN-TAG-01",
+          "jtbd": "When implementing calibration for this epic, I want weight adjustments derived from A/B evidence and clamped to tier ceilings, so that the system improves itself without ever escaping the declared hierarchy.",
+          "acceptanceCriteria": "Given a calibration cycle with sufficient evidence, When weights are updated, Then each adjustment cites the evidence window and is versioned and reversible.\nGiven a proposed T1 adjustment above 1.5, When calibration attempts it, Then the value is clamped to 1.5 and the clamp is recorded.\nGiven insufficient evidence, When a cycle runs, Then no adjustment is made and the cycle is recorded as skipped with the reason.\nGiven a reversal request for the previous calibration version, When it is applied, Then weights and ranking outputs return exactly to the prior version's values.",
+          "leanValue": "essential",
+          "cynefinDomain": "complex",
+          "tocConstraintRef": "Unbounded self-adjustment is the failure mode that would make the whole weighting system untrustworthy",
+          "sixSigmaMetric": "Zero ceiling violations introduced by calibration across 200 simulated cycles",
+          "hasUi": false,
+          "requirementRefs": ["R5", "R6"]
+        },
+        {
+          "title": "Pool, A/B and calibration visibility for the operator with GQM instrumentation",
+          "roleTag": "BARCAN-TAG-11",
+          "jtbd": "When implementing visibility for this epic, I want the operator to see pool health, A/B outcomes and calibration versions with the metrics that answer whether output quality is improving, so that the client can tell whether the system is working.",
+          "acceptanceCriteria": "Given the operator view, When it loads, Then healthy, drained and failed workers are distinguishable and recent A/B outcomes show both arms with their scores.\nGiven the GQM goal and questions, When metrics are displayed, Then only the metrics answering those questions appear and each is labelled with the question it answers.\nGiven a failed metric load, When the view renders, Then an explicit error with retry is shown and the previously selected filter is preserved.\nGiven a mobile viewport and keyboard-only use, When the view is operated, Then layout stacks without horizontal scroll, focus is visible, controls are labelled and contrast meets WCAG 2.1 AA.",
+          "leanValue": "valuable",
+          "cynefinDomain": "complex",
+          "tocConstraintRef": "Without visible trend evidence the client cannot judge whether the factory is improving",
+          "sixSigmaMetric": "100% of displayed metrics traceable to a stated GQM question, zero orphan metrics",
+          "hasUi": true,
+          "requirementRefs": ["R7", "R8"]
+        },
+        {
+          "title": "QA pyramid for pool, A/B polygon and calibration",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When verifying the worker pool and calibration for this epic, I want unit, integration and end-to-end coverage, so that quality measurement and self-calibration are shown to be sound before they drive real weights.",
+          "acceptanceCriteria": "Given scoring and clamping logic, When unit tests run, Then rubric determinism, evidence sufficiency and ceiling clamping including the 1.5 T1 bound are asserted.\nGiven pool and polygon integration, When tests run, Then worker kills requeue without loss, shadow arms receive identical inputs, and calibration writes versioned reversible adjustments.\nGiven the operator end-to-end journey, When pool health, an A/B outcome and a calibration version are inspected, Then each displayed value matches the persisted evidence.",
+          "leanValue": "essential",
+          "cynefinDomain": "complex",
+          "tocConstraintRef": "Calibration correctness is the last line of defence before weights change production behaviour",
+          "sixSigmaMetric": "Zero calibration-induced ceiling violations and zero lost tasks across the full regression suite",
+          "hasUi": true,
+          "requirementRefs": ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8"]
+        }
+      ]
+    }
+  ]
+}
