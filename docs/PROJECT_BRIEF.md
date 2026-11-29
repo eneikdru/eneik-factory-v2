@@ -2,28 +2,13 @@
 
 ## Customer Job
 
-<!-- NOT-YET-STATED. Written from the client's own wishlist entries, in the client's
-     own words and language, by ProjectFlowService.syncClientBriefToRepository as soon
-     as the first client entry exists. Empty here on purpose.
+The client's own entries, quoted verbatim and in the client's own language. This file is
+maintained by the factory from the wishlist and must not be edited by hand or translated -
+it is the referent every later artifact is checked against.
 
-     Not a template for an agent to fill. A brief invented before the client spoke is
-     a decision taken in the wrong place: 8.2 derives |C|, the set of capabilities the
-     product claims, from the CLIENT's brief - so boilerplate here leaves nothing to
-     derive |C| from, and every later claim about the product ends up without a
-     bearer. Measured on test-forty-ninth: the client asked, in Russian, for a web
-     system for cataloguing epidemiological materials; this file said none of it. -->
+1. Создать новую версию автономной производственной системы Фабрика 2.0 (eneik-factory-v2): улучшить логику оркестрации, работу многоворкерного пула LOCAL_AGY и систему взвешенных паттернов. Все 86 онтологических сущностей должны быть полностью обезличены и закодированы номерами ENT-001..ENT-086 со слотами SLOT-00..SLOT-12 (нулевая утечка реальных имён в код, промпты, логи и контекст; контроль слепым SHA-256 заслоном entity_leak_guard.py). Реализовать трёхуровневую систему весов: современные сущности T3 (базовый вес 5.0, потолок 8.0) имеют решающий приоритет над переходным слоем T2 (2.5, потолок 4.0) и базовым классическим полом T1 (1.0, жёсткий потолок 1.5). Добавить тестирование и Shadow A/B-полигон для проверки качества воркеров, ранжирования памяти Memorilla (K=16) по effective_weight и автоматической калибровки весов.
 
-## Production Constraints
+---
 
-- One project is isolated from every other project.
-- Seven Jules accounts attach to the active project context.
-- Roles are selected per task, not permanently assigned to accounts.
-- Tasks are created by the Technical Lead role only when a business need exists.
-- The client can stop production only by accepting the project.
-
-## Definition of Done
-
-- Repository workspace exists.
-- CI template exists.
-- Environment template exists.
-- Linear/GitHub provisioning status is visible in Eneik Production System.
+Entries: 1. Anything this product claims - a page
+heading, a filter, a capability - must trace to one of them or to a declared route.
