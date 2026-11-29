@@ -25,13 +25,21 @@
             <groupId>org.springframework.security</groupId>
             <artifactId>spring-security-crypto</artifactId>
         </dependency>
-        <!-- No persistence here, deliberately. JPA, a migration tool and a driver are
-             consequences of the datastore the runtime contract declares (ACP-104); until
-             ARCHITECTURE declares one there is no datastore to depend on, and writing a
-             default would BE the decision. -->
+        <!-- No JPA/datastore runtime here, deliberately. Flyway is added below only to
+             verify the migration SQL in tests; it does not by itself declare a production
+             datastore. -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>
