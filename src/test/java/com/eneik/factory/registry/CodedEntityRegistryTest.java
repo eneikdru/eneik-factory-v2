@@ -2,6 +2,7 @@ package com.eneik.factory.registry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -45,6 +46,42 @@ class CodedEntityRegistryTest {
         }
         assertEquals(expected, registry.entityIds());
         assertEquals(86, registry.entityIds().size());
+    }
+
+    @Test
+    void rejectsMalformedCodedIdsInsteadOfResolvingThem() {
+        for (String malformed : new String[] {"", "ENT-", "ENT-1", "ENT-0001", "ent-042", "ENT-04x", " ENT-042"}) {
+            assertFalse(registry.resolve(malformed).isFound(), "must not resolve: " + malformed);
+        }
+    }
+
+    @Test
+    void rejectsCodedIdsOutsideTheRegisteredRange() {
+        assertFalse(registry.resolve("ENT-000").isFound());
+        assertFalse(registry.resolve("ENT-087").isFound());
+        assertFalse(registry.resolve("ENT-999").isFound());
+    }
+
+    @Test
+    void everyRegisteredEntityCarriesAConsistentTierWeightPair() {
+        for (String entityId : registry.entityIds()) {
+            CodedEntity entity = registry.resolve(entityId).entity().orElseThrow();
+            assertEquals(entityId, entity.entityId());
+            assertTrue(entity.baseWeight() > 0.0d, entityId + " base weight must be positive");
+            assertTrue(entity.weightCeiling() >= entity.baseWeight(),
+                    entityId + " ceiling must not be below base weight");
+            assertTrue(entity.weightCeiling() <= 8.0d, entityId + " ceiling must respect the T3 maximum");
+        }
+    }
+
+    @Test
+    void t1EntitiesNeverExceedTheHardCeiling() {
+        for (String entityId : registry.entityIds()) {
+            CodedEntity entity = registry.resolve(entityId).entity().orElseThrow();
+            if (entity.tier() == Tier.T1) {
+                assertTrue(entity.weightCeiling() <= 1.5d, entityId + " T1 ceiling must be <= 1.5");
+            }
+        }
     }
 
     @Test
