@@ -1,5 +1,8 @@
 name: CI
 
+# Blocking anonymisation gate: the leak guard runs before any build/test job
+# and its failure aborts the pipeline, so a leak cannot reach a pull request.
+
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -8,6 +11,18 @@ on:
       - main
 
 jobs:
+  leak-guard:
+    name: Entity Leak Guard (blocking)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run entity leak guard
+        run: python3 scripts/entity_leak_guard.py --root .
+
   backend-verification:
     name: Backend Verification
     runs-on: ubuntu-latest

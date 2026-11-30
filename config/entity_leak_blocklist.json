@@ -1,0 +1,4 @@
+{
+  "_comment": "Blind SHA-256 blocklist. Store only digests, never plaintext names. Populate via scripts/hash_token.py.",
+  "blocked_sha256": []
+}

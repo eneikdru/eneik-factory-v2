@@ -1,0 +1,6 @@
+{
+  "leak_guard": {
+    "enabled": true,
+    "mandatory": true
+  }
+}
