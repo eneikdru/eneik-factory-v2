@@ -1,7 +1,0 @@
-{
-  "_comment": "Salted SHA-256 digests only. Plaintext blocked names are forbidden here. Regenerate with tools/hash_entity.py.",
-  "salt_env": "ENTITY_LEAK_GUARD_SALT",
-  "digests": [
-    "0000000000000000000000000000000000000000000000000000000000000000"
-  ]
-}
