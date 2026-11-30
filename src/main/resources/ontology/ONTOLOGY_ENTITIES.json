@@ -1,0 +1,15 @@
+{
+  "tiers": {
+    "T3": { "base_weight": 5.0, "max_weight": 8.0 },
+    "T2": { "base_weight": 2.5, "max_weight": 4.0 },
+    "T1": { "base_weight": 1.0, "max_weight": 1.5 }
+  },
+  "entities": [
+    { "code": "FACTORY", "tier": "T3" },
+    { "code": "PRODUCT", "tier": "T3" },
+    { "code": "WORKER", "tier": "T2" },
+    { "code": "TASK", "tier": "T2" },
+    { "code": "ARTIFACT", "tier": "T1" },
+    { "code": "NOTE", "tier": "T1" }
+  ]
+}
