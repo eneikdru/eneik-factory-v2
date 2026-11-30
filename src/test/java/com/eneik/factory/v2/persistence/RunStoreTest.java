@@ -4,66 +4,66 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.eneik.factory.v2.persistence.RunStore.CasResult;
-import com.eneik.factory.v2.persistence.RunStore.RunStatus;
-import com.eneik.factory.v2.persistence.RunStore.StageOutcome;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
-import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-/**
- * Focused verification of the run/stage-transition persistence contract.
- *
- * <p>Uses a fixed clock instant so every assertion is reproducible.
- */
 class RunStoreTest {
 
-    private static final Instant T0 = Instant.parse("2026-11-29T22:34:31Z");
+    private static final Instant T0 = Instant.parse("2026-01-01T00:00:00Z");
 
     private InMemoryRunStore store;
-    private UUID runId;
 
     @BeforeEach
-    void setUp() throws Exception {
+    void setUp() {
         store = new InMemoryRunStore();
-        runId = UUID.fromString("00000000-0000-0000-0000-000000000001");
-        store.createRun(runId, T0);
-        store.transitionStatus(runId, RunStatus.PENDING, RunStatus.RUNNING, T0);
     }
 
     @Test
-    void successfulStageAdvancesLastSuccessfulStage() throws Exception {
+    void transitionIsRecordedWithRunStageOutcomeAndDuration() {
+        store.createRun("run-1", T0);
         boolean recorded = store.recordTransition(
-                runId, "extract", 0, StageOutcome.SUCCEEDED, Duration.ofMillis(120), T0);
+                "run-1", "PENDING", "stage-a", "SUCCEEDED", Duration.ofMillis(120), T0);
+
         assertTrue(recorded);
-        assertEquals(Optional.of("extract"), store.lastSuccessfulStage(runId));
+        assertEquals(1, store.transitionCount("run-1"));
+        assertEquals("stage-a", store.lastSuccessfulStage("run-1").orElseThrow());
     }
 
     @Test
-    void replayedTransitionIsIdempotent() throws Exception {
+    void resumeUsesLastSuccessfulStageAndDoesNotRepeatIt() {
+        store.createRun("run-2", T0);
+        store.recordTransition("run-2", "PENDING", "stage-a", "SUCCEEDED", Duration.ofMillis(10), T0);
+        store.recordTransition("run-2", "RUNNING", "stage-b", "FAILED", Duration.ofMillis(20), T0);
+
+        Optional<String> resumeFrom = store.lastSuccessfulStage("run-2");
+        assertEquals("stage-a", resumeFrom.orElseThrow());
+        assertEquals(2, store.transitionCount("run-2"));
+    }
+
+    @Test
+    void staleHeartbeatMarksRunStalled() {
+        store.createRun("run-3", T0);
+        store.recordTransition("run-3", "PENDING", "stage-a", "SUCCEEDED", Duration.ofMillis(5), T0);
+
+        boolean stalled = store.markStalled("run-3", T0.plusSeconds(600), Duration.ofSeconds(300));
+
+        assertTrue(stalled);
+        assertEquals("STALLED", store.findRun("run-3").orElseThrow().status());
+    }
+
+    @Test
+    void concurrentTransitionLosesCompareAndSwap() {
+        store.createRun("run-4", T0);
         assertTrue(store.recordTransition(
-                runId, "extract", 0, StageOutcome.SUCCEEDED, Duration.ofMillis(120), T0));
-        assertFalse(store.recordTransition(
-                runId, "extract", 0, StageOutcome.SUCCEEDED, Duration.ofMillis(120), T0));
-        assertEquals(1, store.transitionCount(runId));
-    }
+                "run-4", "PENDING", "stage-a", "SUCCEEDED", Duration.ofMillis(1), T0));
 
-    @Test
-    void concurrentStatusWriteLosesNoUpdate() throws Exception {
-        assertEquals(CasResult.APPLIED,
-                store.transitionStatus(runId, RunStatus.RUNNING, RunStatus.SUCCEEDED, T0));
-        assertEquals(CasResult.CONFLICT,
-                store.transitionStatus(runId, RunStatus.RUNNING, RunStatus.FAILED, T0));
-        assertEquals(RunStatus.SUCCEEDED, store.status(runId));
-    }
+        boolean second = store.recordTransition(
+                "run-4", "PENDING", "stage-a", "SUCCEEDED", Duration.ofMillis(1), T0);
 
-    @Test
-    void stallDetectionMarksRunningRunStalled() throws Exception {
-        assertEquals(CasResult.APPLIED, store.markStalled(runId, T0));
-        assertEquals(RunStatus.STALLED, store.status(runId));
-        assertEquals(Optional.of("STALL_TIMEOUT"), store.failureReason(runId));
+        assertFalse(second);
+        assertEquals(1, store.transitionCount("run-4"));
     }
 }

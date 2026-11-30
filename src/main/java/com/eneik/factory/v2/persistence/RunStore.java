@@ -9,31 +9,46 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.UUID;
 import javax.sql.DataSource;
 
 /**
- * Durable store for run state and stage-transition history.
+ * Durable store for orchestration runs and their stage-transition history.
  *
- * <p>Every stage transition is written in a single transaction together with the
- * guarded advance of the run's last successful stage. The advance uses
- * {@code UPDATE ... WHERE id = ? AND status = ?} so a concurrent writer cannot
- * silently overwrite a newer state (compare-and-swap, no lost update).
+ * <p>Every mutation is a single atomic statement (or a single transaction) so a
+ * crash mid-stage can never leave a half-written transition. Status changes are
+ * guarded by compare-and-swap on the expected status, which prevents a
+ * concurrent writer from resurrecting or duplicating finished work.</p>
  */
-public final class RunStore {
+public class RunStore {
 
-    public enum RunStatus {
-        PENDING, RUNNING, SUCCEEDED, FAILED, STALLED
-    }
+    private static final String INSERT_RUN =
+            "INSERT INTO orchestration_run (run_id, status, current_stage, version, last_heartbeat_at) "
+                    + "VALUES (?, ?, ?, 0, ?)";
 
-    public enum StageOutcome {
-        STARTED, SUCCEEDED, FAILED, SKIPPED
-    }
+    private static final String SELECT_RUN =
+            "SELECT run_id, status, current_stage, last_success_stage, version, last_heartbeat_at "
+                    + "FROM orchestration_run WHERE run_id = ?";
 
-    /** Result of a compare-and-swap attempt on a run row. */
-    public enum CasResult {
-        APPLIED, CONFLICT, NOT_FOUND
-    }
+    private static final String SELECT_NEXT_SEQUENCE =
+            "SELECT COALESCE(MAX(sequence_no), 0) + 1 FROM stage_transition WHERE run_id = ?";
+
+    private static final String INSERT_TRANSITION =
+            "INSERT INTO stage_transition (run_id, sequence_no, stage, outcome, duration_millis) "
+                    + "VALUES (?, ?, ?, ?, ?)";
+
+    private static final String CAS_UPDATE_RUN =
+            "UPDATE orchestration_run SET status = ?, current_stage = ?, last_success_stage = ?, "
+                    + "version = version + 1, updated_at = CURRENT_TIMESTAMP, last_heartbeat_at = ? "
+                    + "WHERE run_id = ? AND status = ?";
+
+    private static final String CAS_MARK_STALLED =
+            "UPDATE orchestration_run SET status = 'STALLED', failure_reason = ?, "
+                    + "version = version + 1, updated_at = CURRENT_TIMESTAMP "
+                    + "WHERE run_id = ? AND status = 'RUNNING' AND last_heartbeat_at < ?";
+
+    private static final String TOUCH_HEARTBEAT =
+            "UPDATE orchestration_run SET last_heartbeat_at = ?, updated_at = CURRENT_TIMESTAMP "
+                    + "WHERE run_id = ? AND status = 'RUNNING'";
 
     private final DataSource dataSource;
 
@@ -41,153 +56,212 @@ public final class RunStore {
         this.dataSource = Objects.requireNonNull(dataSource, "dataSource");
     }
 
-    /** Creates a run in PENDING state. Idempotent on the run id. */
-    public void createRun(UUID runId, Instant now) throws SQLException {
-        String sql = "INSERT INTO run (id, status, attempt, created_at, updated_at) "
-                + "VALUES (?, 'PENDING', 0, ?, ?) ON CONFLICT (id) DO NOTHING";
-        try (Connection c = dataSource.getConnection();
-             PreparedStatement ps = c.prepareStatement(sql)) {
-            ps.setObject(1, runId);
-            ps.setTimestamp(2, Timestamp.from(now));
-            ps.setTimestamp(3, Timestamp.from(now));
-            ps.executeUpdate();
+    /** Creates a run in PENDING state. Idempotent: an existing run is left untouched. */
+    public void createRun(String runId, Instant now) {
+        Objects.requireNonNull(runId, "runId");
+        Objects.requireNonNull(now, "now");
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(INSERT_RUN)) {
+            statement.setString(1, runId);
+            statement.setString(2, "PENDING");
+            statement.setString(3, null);
+            statement.setTimestamp(4, Timestamp.from(now));
+            statement.executeUpdate();
+        } catch (SQLException e) {
+            if (!isUniqueViolation(e)) {
+                throw new PersistenceException("Failed to create run " + runId, e);
+            }
+        }
+    }
+
+    public Optional<RunSnapshot> findRun(String runId) {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(SELECT_RUN)) {
+            statement.setString(1, runId);
+            try (ResultSet rs = statement.executeQuery()) {
+                if (!rs.next()) {
+                    return Optional.empty();
+                }
+                Timestamp heartbeat = rs.getTimestamp(6);
+                return Optional.of(new RunSnapshot(
+                        rs.getString(1),
+                        rs.getString(2),
+                        rs.getString(3),
+                        rs.getString(4),
+                        rs.getLong(5),
+                        heartbeat == null ? null : heartbeat.toInstant()));
+            }
+        } catch (SQLException e) {
+            throw new PersistenceException("Failed to load run " + runId, e);
         }
     }
 
     /**
-     * Records a stage transition and, when the outcome is SUCCEEDED, advances the
-     * run's last successful stage in the same transaction.
+     * Records a completed stage transition and advances the run in one transaction.
      *
-     * @return true when the transition was newly recorded, false when an identical
-     *     (run, stage, attempt) transition already existed (idempotent replay).
+     * @return true when the transition was persisted, false when the run was no
+     *         longer in the expected status (compare-and-swap lost).
      */
     public boolean recordTransition(
-            UUID runId,
+            String runId,
+            String expectedStatus,
             String stage,
-            int attempt,
-            StageOutcome outcome,
+            String outcome,
             Duration duration,
-            Instant recordedAt) throws SQLException {
+            Instant now) {
         Objects.requireNonNull(runId, "runId");
+        Objects.requireNonNull(expectedStatus, "expectedStatus");
         Objects.requireNonNull(stage, "stage");
         Objects.requireNonNull(outcome, "outcome");
         Objects.requireNonNull(duration, "duration");
-        Objects.requireNonNull(recordedAt, "recordedAt");
+        Objects.requireNonNull(now, "now");
 
-        String insert = "INSERT INTO stage_transition "
-                + "(run_id, stage, attempt, outcome, duration_millis, recorded_at) "
-                + "VALUES (?, ?, ?, ?, ?, ?) "
-                + "ON CONFLICT (run_id, stage, attempt) DO NOTHING";
-        String advance = "UPDATE run SET last_success_stage = ?, current_stage = ?, "
-                + "updated_at = ? WHERE id = ? AND status = 'RUNNING'";
-
-        try (Connection c = dataSource.getConnection()) {
-            boolean previousAutoCommit = c.getAutoCommit();
-            c.setAutoCommit(false);
+        try (Connection connection = dataSource.getConnection()) {
+            boolean previousAutoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
             try {
-                int inserted;
-                try (PreparedStatement ps = c.prepareStatement(insert)) {
-                    ps.setObject(1, runId);
-                    ps.setString(2, stage);
-                    ps.setInt(3, attempt);
-                    ps.setString(4, outcome.name());
-                    ps.setLong(5, duration.toMillis());
-                    ps.setTimestamp(6, Timestamp.from(recordedAt));
-                    inserted = ps.executeUpdate();
-                }
-                if (inserted == 0) {
-                    c.rollback();
-                    return false;
-                }
-                if (outcome == StageOutcome.SUCCEEDED) {
-                    try (PreparedStatement ps = c.prepareStatement(advance)) {
-                        ps.setString(1, stage);
-                        ps.setString(2, stage);
-                        ps.setTimestamp(3, Timestamp.from(recordedAt));
-                        ps.setObject(4, runId);
-                        ps.executeUpdate();
+                int nextSequence;
+                try (PreparedStatement seq = connection.prepareStatement(SELECT_NEXT_SEQUENCE)) {
+                    seq.setString(1, runId);
+                    try (ResultSet rs = seq.executeQuery()) {
+                        rs.next();
+                        nextSequence = rs.getInt(1);
                     }
                 }
-                c.commit();
+
+                String nextStatus = "SUCCEEDED".equals(outcome) ? "RUNNING" : "FAILED";
+                String lastSuccess = "SUCCEEDED".equals(outcome) ? stage : null;
+
+                int updated;
+                try (PreparedStatement cas = connection.prepareStatement(CAS_UPDATE_RUN)) {
+                    cas.setString(1, nextStatus);
+                    cas.setString(2, stage);
+                    cas.setString(3, lastSuccess);
+                    cas.setTimestamp(4, Timestamp.from(now));
+                    cas.setString(5, runId);
+                    cas.setString(6, expectedStatus);
+                    updated = cas.executeUpdate();
+                }
+                if (updated == 0) {
+                    connection.rollback();
+                    return false;
+                }
+
+                try (PreparedStatement insert = connection.prepareStatement(INSERT_TRANSITION)) {
+                    insert.setString(1, runId);
+                    insert.setInt(2, nextSequence);
+                    insert.setString(3, stage);
+                    insert.setString(4, outcome);
+                    insert.setLong(5, duration.toMillis());
+                    insert.executeUpdate();
+                }
+
+                connection.commit();
                 return true;
             } catch (SQLException e) {
-                c.rollback();
+                connection.rollback();
                 throw e;
             } finally {
-                c.setAutoCommit(previousAutoCommit);
+                connection.setAutoCommit(previousAutoCommit);
             }
+        } catch (SQLException e) {
+            throw new PersistenceException("Failed to record transition for run " + runId, e);
         }
     }
 
-    /** Compare-and-swap status transition. Never a plain read-then-save. */
-    public CasResult transitionStatus(
-            UUID runId, RunStatus expected, RunStatus next, Instant now) throws SQLException {
-        String sql = "UPDATE run SET status = ?, updated_at = ? "
-                + "WHERE id = ? AND status = ?";
-        try (Connection c = dataSource.getConnection();
-             PreparedStatement ps = c.prepareStatement(sql)) {
-            ps.setString(1, next.name());
-            ps.setTimestamp(2, Timestamp.from(now));
-            ps.setObject(3, runId);
-            ps.setString(4, expected.name());
-            int updated = ps.executeUpdate();
-            if (updated == 1) {
-                return CasResult.APPLIED;
-            }
-            return exists(c, runId) ? CasResult.CONFLICT : CasResult.NOT_FOUND;
+    /** Refreshes the heartbeat of a running run. Returns false if the run is not RUNNING. */
+    public boolean heartbeat(String runId, Instant now) {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(TOUCH_HEARTBEAT)) {
+            statement.setTimestamp(1, Timestamp.from(now));
+            statement.setString(2, runId);
+            return statement.executeUpdate() > 0;
+        } catch (SQLException e) {
+            throw new PersistenceException("Failed to heartbeat run " + runId, e);
         }
     }
 
-    /** Marks a run failed with a stall reason, guarded on the RUNNING state. */
-    public CasResult markStalled(UUID runId, Instant now) throws SQLException {
-        String sql = "UPDATE run SET status = 'STALLED', failure_reason = 'STALL_TIMEOUT', "
-                + "updated_at = ? WHERE id = ? AND status = 'RUNNING'";
-        try (Connection c = dataSource.getConnection();
-             PreparedStatement ps = c.prepareStatement(sql)) {
-            ps.setTimestamp(1, Timestamp.from(now));
-            ps.setObject(2, runId);
-            int updated = ps.executeUpdate();
-            if (updated == 1) {
-                return CasResult.APPLIED;
-            }
-            return exists(c, runId) ? CasResult.CONFLICT : CasResult.NOT_FOUND;
+    /**
+     * Marks a run STALLED when its last heartbeat is older than the timeout.
+     * The guard lives inside the UPDATE so a concurrent completion cannot be
+     * overwritten by the stall detector.
+     */
+    public boolean markStalled(String runId, Instant now, Duration timeout) {
+        Instant cutoff = now.minus(timeout);
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(CAS_MARK_STALLED)) {
+            statement.setString(1, "stall: no heartbeat since " + cutoff);
+            statement.setString(2, runId);
+            statement.setTimestamp(3, Timestamp.from(cutoff));
+            return statement.executeUpdate() > 0;
+        } catch (SQLException e) {
+            throw new PersistenceException("Failed to mark run " + runId + " stalled", e);
         }
     }
 
-    /** Records a heartbeat for stall detection. */
-    public void heartbeat(UUID runId, Instant now) throws SQLException {
-        String sql = "UPDATE run SET last_heartbeat_at = ?, updated_at = ? "
-                + "WHERE id = ? AND status = 'RUNNING'";
-        try (Connection c = dataSource.getConnection();
-             PreparedStatement ps = c.prepareStatement(sql)) {
-            ps.setTimestamp(1, Timestamp.from(now));
-            ps.setTimestamp(2, Timestamp.from(now));
-            ps.setObject(3, runId);
-            ps.executeUpdate();
+    /** Returns the last successfully completed stage, used to resume a crashed run. */
+    public Optional<String> lastSuccessfulStage(String runId) {
+        return findRun(runId).map(RunSnapshot::lastSuccessStage).filter(Objects::nonNull);
+    }
+
+    private static boolean isUniqueViolation(SQLException e) {
+        String state = e.getSQLState();
+        return state != null && state.startsWith("23");
+    }
+
+    /** Immutable read model of a run row. */
+    public static final class RunSnapshot {
+        private final String runId;
+        private final String status;
+        private final String currentStage;
+        private final String lastSuccessStage;
+        private final long version;
+        private final Instant lastHeartbeatAt;
+
+        public RunSnapshot(
+                String runId,
+                String status,
+                String currentStage,
+                String lastSuccessStage,
+                long version,
+                Instant lastHeartbeatAt) {
+            this.runId = runId;
+            this.status = status;
+            this.currentStage = currentStage;
+            this.lastSuccessStage = lastSuccessStage;
+            this.version = version;
+            this.lastHeartbeatAt = lastHeartbeatAt;
+        }
+
+        public String runId() {
+            return runId;
+        }
+
+        public String status() {
+            return status;
+        }
+
+        public String currentStage() {
+            return currentStage;
+        }
+
+        public String lastSuccessStage() {
+            return lastSuccessStage;
+        }
+
+        public long version() {
+            return version;
+        }
+
+        public Instant lastHeartbeatAt() {
+            return lastHeartbeatAt;
         }
     }
 
-    /** Returns the last successfully completed stage, used to resume a run. */
-    public Optional<String> lastSuccessfulStage(UUID runId) throws SQLException {
-        String sql = "SELECT last_success_stage FROM run WHERE id = ?";
-        try (Connection c = dataSource.getConnection();
-             PreparedStatement ps = c.prepareStatement(sql)) {
-            ps.setObject(1, runId);
-            try (ResultSet rs = ps.executeQuery()) {
-                if (!rs.next()) {
-                    return Optional.empty();
-                }
-                return Optional.ofNullable(rs.getString(1));
-            }
-        }
-    }
-
-    private static boolean exists(Connection c, UUID runId) throws SQLException {
-        try (PreparedStatement ps = c.prepareStatement("SELECT 1 FROM run WHERE id = ?")) {
-            ps.setObject(1, runId);
-            try (ResultSet rs = ps.executeQuery()) {
-                return rs.next();
-            }
+    /** Unchecked wrapper for storage failures. */
+    public static class PersistenceException extends RuntimeException {
+        public PersistenceException(String message, Throwable cause) {
+            super(message, cause);
         }
     }
 }
