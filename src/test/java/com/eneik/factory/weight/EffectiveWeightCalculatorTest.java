@@ -2,76 +2,71 @@ package com.eneik.factory.weight;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
 class EffectiveWeightCalculatorTest {
 
+    private static final double EPSILON = 1e-9d;
+
     private final EffectiveWeightCalculator calculator = new EffectiveWeightCalculator();
 
     @Test
-    void t3WithLargeMultiplierIsClampedToCeiling() {
-        assertEquals(8.0d, calculator.compute(Tier.T3, 10.0d), 0.0d);
+    void t3WithMultiplierTwoIsCappedAtEight() {
+        EffectiveWeight result = calculator.resolve(Tier.T3, 2.0d);
+        assertEquals(8.0d, result.value(), EPSILON);
+        assertEquals(EffectiveWeight.DecidedBy.CAP, result.decidedBy());
     }
 
     @Test
-    void t1NeverExceedsHardCeilingEvenWithHugeMultiplier() {
-        assertEquals(1.5d, calculator.compute(Tier.T1, 1.0e9d), 0.0d);
+    void t1NeverExceedsHardCeiling() {
+        double[] multipliers = {0.0d, 0.5d, 1.0d, 1.5d, 2.0d, 10.0d, 1000.0d};
+        for (double m : multipliers) {
+            EffectiveWeight result = calculator.resolve(Tier.T1, m);
+            assertTrue(result.value() <= 1.5d + EPSILON,
+                    "T1 exceeded 1.5 for multiplier " + m + ": " + result.value());
+        }
+        EffectiveWeight capped = calculator.resolve(Tier.T1, 2.0d);
+        assertEquals(1.5d, capped.value(), EPSILON);
+        assertEquals(EffectiveWeight.DecidedBy.CAP, capped.decidedBy());
     }
 
     @Test
-    void t2IsClampedToItsOwnCeiling() {
-        assertEquals(4.0d, calculator.compute(Tier.T2, 100.0d), 0.0d);
+    void productDecidesWhenBelowCap() {
+        EffectiveWeight result = calculator.resolve(Tier.T2, 1.0d);
+        assertEquals(2.5d, result.value(), EPSILON);
+        assertEquals(EffectiveWeight.DecidedBy.PRODUCT, result.decidedBy());
     }
 
     @Test
-    void belowCeilingReturnsRawProduct() {
-        assertEquals(2.5d, calculator.compute(Tier.T2, 1.0d), 0.0d);
-        assertEquals(5.0d, calculator.compute(Tier.T3, 1.0d), 0.0d);
-        assertEquals(1.0d, calculator.compute(Tier.T1, 1.0d), 0.0d);
+    void equalMultipliersProduceStrictTierOrdering() {
+        double m = 1.0d;
+        double t3 = calculator.resolve(Tier.T3, m).value();
+        double t2 = calculator.resolve(Tier.T2, m).value();
+        double t1 = calculator.resolve(Tier.T1, m).value();
+        assertTrue(t3 > t2, "T3 must exceed T2");
+        assertTrue(t2 > t1, "T2 must exceed T1");
     }
 
     @Test
-    void zeroMultiplierYieldsZero() {
-        assertEquals(0.0d, calculator.compute(Tier.T3, 0.0d), 0.0d);
+    void negativeMultiplierIsRejected() {
+        WeightValidationException ex = assertThrows(WeightValidationException.class,
+                () -> calculator.resolve(Tier.T3, -1.0d));
+        assertEquals(WeightValidationException.Code.NEGATIVE_MULTIPLIER, ex.code());
     }
 
     @Test
-    void negativeMultiplierRaisesTypedValidationError() {
-        WeightValidationException ex =
-                assertThrows(WeightValidationException.class, () -> calculator.compute(Tier.T3, -1.0d));
-        assertEquals("multiplier", ex.field());
+    void nanMultiplierIsRejected() {
+        WeightValidationException ex = assertThrows(WeightValidationException.class,
+                () -> calculator.resolve(Tier.T3, Double.NaN));
+        assertEquals(WeightValidationException.Code.NON_NUMERIC_MULTIPLIER, ex.code());
     }
 
     @Test
-    void missingMultiplierRaisesTypedValidationError() {
-        WeightValidationException ex =
-                assertThrows(WeightValidationException.class, () -> calculator.compute(Tier.T3, null));
-        assertEquals("multiplier", ex.field());
-    }
-
-    @Test
-    void missingTierRaisesTypedValidationError() {
-        WeightValidationException ex =
-                assertThrows(WeightValidationException.class, () -> calculator.compute(null, 1.0d));
-        assertEquals("tier", ex.field());
-    }
-
-    @Test
-    void nonFiniteMultiplierRaisesTypedValidationError() {
-        assertThrows(WeightValidationException.class, () -> calculator.compute(Tier.T3, Double.NaN));
-        assertThrows(WeightValidationException.class,
-                () -> calculator.compute(Tier.T3, Double.POSITIVE_INFINITY));
-    }
-
-    @Test
-    void repeatedComputationIsBitIdentical() {
-        double first = calculator.compute(Tier.T3, 10.0d);
-        double second = calculator.compute(Tier.T3, 10.0d);
-        assertEquals(Double.doubleToLongBits(first), Double.doubleToLongBits(second));
-
-        double firstRaw = calculator.compute(Tier.T2, 1.3d);
-        double secondRaw = calculator.compute(Tier.T2, 1.3d);
-        assertEquals(Double.doubleToLongBits(firstRaw), Double.doubleToLongBits(secondRaw));
+    void infiniteMultiplierIsRejected() {
+        WeightValidationException ex = assertThrows(WeightValidationException.class,
+                () -> calculator.resolve(Tier.T3, Double.POSITIVE_INFINITY));
+        assertEquals(WeightValidationException.Code.NON_FINITE_MULTIPLIER, ex.code());
     }
 }

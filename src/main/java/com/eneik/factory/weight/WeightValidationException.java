@@ -1,23 +1,24 @@
 package com.eneik.factory.weight;
 
 /**
- * Typed validation error raised when effective-weight input is not usable.
- *
- * <p>This is deliberately a checked-style, explicit signal: invalid input is
- * never silently clamped and never persisted.
+ * Deterministic coded error raised when a runtime multiplier is rejected.
  */
 public class WeightValidationException extends RuntimeException {
 
-    private static final long serialVersionUID = 1L;
-
-    private final String field;
-
-    public WeightValidationException(String field, String message) {
-        super(message);
-        this.field = field;
+    public enum Code {
+        NON_NUMERIC_MULTIPLIER,
+        NON_FINITE_MULTIPLIER,
+        NEGATIVE_MULTIPLIER
     }
 
-    public String field() {
-        return field;
+    private final Code code;
+
+    public WeightValidationException(Code code, String message) {
+        super(message);
+        this.code = code;
+    }
+
+    public Code code() {
+        return code;
     }
 }
