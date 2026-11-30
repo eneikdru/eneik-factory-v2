@@ -1,0 +1,3 @@
+# Salted SHA-256 digests of blocked entity tokens (one 64-char hex digest per line).
+# Plaintext tokens are never stored here. Salt: eneik-anonymisation-v1
+# Populate via: python3 -c "import hashlib;print(hashlib.sha256(('eneik-anonymisation-v1'+'TOKEN').encode()).hexdigest())"
