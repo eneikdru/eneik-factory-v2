@@ -1,0 +1,236 @@
+openapi: 3.0.3
+info:
+  title: Operator Run Status Contract
+  version: 1.0.0
+  description: |
+    Shared, machine-readable contract for the operator-facing run-status surface.
+
+    This document is the single source of truth that backend (BARCAN-TAG-02) and
+    operator UI (BARCAN-TAG-11) build against in parallel. It is grounded in the
+    existing orchestration domain model (OrchestrationRun, RunStatus,
+    StageExecution, StageAttempt, IllegalTransitionException) and exposes only
+    operator-facing concepts. No field references internal worker implementation
+    details (no worker ids, pool internals, thread names, or dispatch mechanics).
+
+    Consumers MUST treat unknown response fields as forward-compatible additions
+    and MUST NOT depend on field ordering.
+servers:
+  - url: /
+    description: Same-origin operator surface
+paths:
+  /api/runs/{runId}/status:
+    get:
+      operationId: getRunStatus
+      summary: Read the current status of a single orchestration run.
+      description: |
+        Returns a cheap, poll-friendly snapshot of the run. The response carries
+        a monotonic `version` that increases on every state change; a poll that
+        observes no transition returns the same `version` and no history. Full
+        transition history is intentionally NOT part of this response.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          description: Opaque identifier of the orchestration run.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      responses:
+        '200':
+          description: Current run status snapshot.
+          headers:
+            ETag:
+              description: |
+                Opaque validator derived from `version`. A conditional request
+                with `If-None-Match` matching this value returns 304.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatusView'
+        '304':
+          description: |
+            No transition has occurred since the client's last poll; the body is
+            empty and the client should keep its cached snapshot.
+        '404':
+          description: Unknown run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: |
+            Illegal transition requested against the run's current state. Only
+            returned by mutating endpoints; documented here so consumers have a
+            single error vocabulary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Datastore unavailable; the status cannot be read right now.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  schemas:
+    RunStatusView:
+      type: object
+      description: |
+        Operator-facing snapshot of a run. Contains no internal worker
+        implementation details.
+      required:
+        - runId
+        - status
+        - version
+        - currentStage
+        - lastCompletedStage
+        - attemptCounts
+        - updatedAt
+      additionalProperties: false
+      properties:
+        runId:
+          type: string
+          description: Opaque run identifier.
+          example: run-7f3c1a
+        status:
+          $ref: '#/components/schemas/RunStatus'
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Monotonic version of this run's status. Increases by at least 1 on
+            every state change. A poll that observes no transition returns the
+            same version. Clients use this to detect change cheaply.
+          example: 42
+        currentStage:
+          oneOf:
+            - $ref: '#/components/schemas/StageView'
+            - type: 'null'
+          description: |
+            The stage currently executing, or null when the run is not in an
+            executing state.
+        lastCompletedStage:
+          oneOf:
+            - $ref: '#/components/schemas/StageView'
+            - type: 'null'
+          description: |
+            The most recently completed stage, or null when no stage has
+            completed yet.
+        attemptCounts:
+          $ref: '#/components/schemas/AttemptCounts'
+        failureReason:
+          oneOf:
+            - type: string
+            - type: 'null'
+          description: |
+            Human-readable failure reason. Present (non-null) only when the run
+            is in a failed state; null otherwise.
+          example: Stage 'verify' exhausted its attempts.
+        updatedAt:
+          type: string
+          format: date-time
+          description: Timestamp of the last state change for this run.
+      allOf:
+        - if:
+            properties:
+              status:
+                enum: [FAILED]
+            required: [status]
+          then:
+            required: [failureReason]
+            properties:
+              failureReason:
+                type: string
+                minLength: 1
+    StageView:
+      type: object
+      description: Operator-facing view of a single stage of a run.
+      required:
+        - stageName
+        - status
+      additionalProperties: false
+      properties:
+        stageName:
+          type: string
+          description: Stable, operator-visible name of the stage.
+          example: verify
+        status:
+          $ref: '#/components/schemas/StageStatus'
+        startedAt:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        finishedAt:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+    AttemptCounts:
+      type: object
+      description: |
+        Attempt accounting for the run. Counts are non-negative integers and
+        never decrease for a given run.
+      required:
+        - totalAttempts
+        - currentStageAttempts
+      additionalProperties: false
+      properties:
+        totalAttempts:
+          type: integer
+          minimum: 0
+          description: Total attempts made across all stages of the run.
+          example: 3
+        currentStageAttempts:
+          type: integer
+          minimum: 0
+          description: |
+            Attempts made for the current stage. Zero when there is no current
+            stage.
+          example: 1
+    RunStatus:
+      type: string
+      description: Lifecycle status of a run.
+      enum:
+        - PENDING
+        - RUNNING
+        - SUCCEEDED
+        - FAILED
+        - CANCELLED
+    StageStatus:
+      type: string
+      description: Lifecycle status of a single stage.
+      enum:
+        - PENDING
+        - RUNNING
+        - SUCCEEDED
+        - FAILED
+        - SKIPPED
+    ErrorResponse:
+      type: object
+      description: Uniform error envelope for all non-2xx responses.
+      required:
+        - code
+        - message
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable error code.
+          enum:
+            - UNKNOWN_RUN
+            - ILLEGAL_TRANSITION
+            - DATASTORE_UNAVAILABLE
+        message:
+          type: string
+          description: Human-readable, non-sensitive explanation.
+        runId:
+          oneOf:
+            - type: string
+            - type: 'null'
+          description: Echo of the requested run id when known.
