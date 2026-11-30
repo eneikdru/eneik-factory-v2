@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "tiers": {
+    "T3": { "base_weight": 5.0, "max_weight": 8.0 },
+    "T2": { "base_weight": 2.5, "max_weight": 4.0 },
+    "T1": { "base_weight": 1.0, "max_weight": 1.5 }
+  },
+  "entities": [
+    {
+      "code": "ENT-001",
+      "slot": "SLOT-ALPHA",
+      "tier": "T3",
+      "base_weight": 5.0,
+      "max_weight": 8.0
+    },
+    {
+      "code": "ENT-002",
+      "slot": "SLOT-ALPHA",
+      "tier": "T3",
+      "base_weight": 5.0,
+      "max_weight": 8.0
+    },
+    {
+      "code": "ENT-010",
+      "slot": "SLOT-BETA",
+      "tier": "T2",
+      "base_weight": 2.5,
+      "max_weight": 4.0
+    },
+    {
+      "code": "ENT-011",
+      "slot": "SLOT-BETA",
+      "tier": "T2",
+      "base_weight": 2.5,
+      "max_weight": 4.0
+    },
+    {
+      "code": "ENT-042",
+      "slot": "SLOT-GAMMA",
+      "tier": "T1",
+      "base_weight": 1.0,
+      "max_weight": 1.5
+    },
+    {
+      "code": "ENT-043",
+      "slot": "SLOT-GAMMA",
+      "tier": "T1",
+      "base_weight": 1.0,
+      "max_weight": 1.5
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+com/example/registry/EntityRegistryService.class
+com/example/registry/RegistryErrorCode.class
+com/example/registry/RegistryException.class
+com/example/registry/EntityRegistryEntry.class
+com/example/registry/InMemoryEntityRegistry.class
+com/example/registry/EntityRegistry.class

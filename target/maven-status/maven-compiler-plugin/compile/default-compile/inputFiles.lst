@@ -1,0 +1,6 @@
+/workspace/src/main/java/com/example/registry/EntityRegistry.java
+/workspace/src/main/java/com/example/registry/EntityRegistryEntry.java
+/workspace/src/main/java/com/example/registry/EntityRegistryService.java
+/workspace/src/main/java/com/example/registry/InMemoryEntityRegistry.java
+/workspace/src/main/java/com/example/registry/RegistryErrorCode.java
+/workspace/src/main/java/com/example/registry/RegistryException.java
