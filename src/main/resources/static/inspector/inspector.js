@@ -1,150 +1,151 @@
 (function () {
-  "use strict";
+  'use strict';
 
-  var TIER_ORDER = ["T3", "T2", "T1"];
-  var TIER_CEILINGS = { T3: 8.0, T2: 4.0, T1: 1.5 };
-  var TIER_BASE = { T3: 5.0, T2: 2.5, T1: 1.0 };
+  var API_URL = '/api/weights/inspector';
 
-  var state = {
-    filter: "all",
-    lastRequestedFilter: "all",
-    loading: false
-  };
+  var form = document.getElementById('filter-form');
+  var filterInput = document.getElementById('filter-input');
+  var statusRegion = document.getElementById('status-region');
+  var statusText = document.getElementById('status-text');
+  var spinner = document.getElementById('spinner');
+  var errorRegion = document.getElementById('error-region');
+  var errorText = document.getElementById('error-text');
+  var retryButton = document.getElementById('retry-button');
+  var tiersContainer = document.getElementById('tiers');
 
-  var els = {
-    form: document.getElementById("filter-form"),
-    filter: document.getElementById("tier-filter"),
-    status: document.getElementById("status"),
-    error: document.getElementById("error"),
-    errorMessage: document.getElementById("error-message"),
-    retry: document.getElementById("retry"),
-    progress: document.getElementById("progress"),
-    tiers: document.getElementById("tiers")
-  };
-
-  function computeEffectiveWeight(entity) {
-    var base = typeof entity.baseWeight === "number" ? entity.baseWeight : TIER_BASE[entity.tier];
-    var ceiling = TIER_CEILINGS[entity.tier];
-    var raw = base;
-    if (typeof entity.modifier === "number") {
-      raw = base * entity.modifier;
-    }
-    if (typeof ceiling === "number" && raw > ceiling) {
-      raw = ceiling;
-    }
-    return Math.round(raw * 100) / 100;
-  }
+  var lastFilter = '';
+  var requestSeq = 0;
 
   function setLoading(isLoading) {
-    state.loading = isLoading;
-    els.progress.hidden = !isLoading;
-    els.progress.setAttribute("aria-hidden", isLoading ? "false" : "true");
-    els.status.textContent = isLoading ? "Loading weights\u2026" : "";
+    spinner.hidden = !isLoading;
+    statusRegion.hidden = !isLoading;
+    if (isLoading) {
+      statusText.textContent = 'Loading…';
+    }
   }
 
   function showError(message) {
-    els.error.hidden = false;
-    els.errorMessage.textContent = message;
+    errorText.textContent = message;
+    errorRegion.hidden = false;
   }
 
   function clearError() {
-    els.error.hidden = true;
-    els.errorMessage.textContent = "";
+    errorRegion.hidden = true;
+    errorText.textContent = '';
   }
 
-  function renderTiers(entities) {
-    els.tiers.textContent = "";
-    var visible = entities.filter(function (e) {
-      return state.filter === "all" || e.tier === state.filter;
-    });
+  function formatWeight(value) {
+    if (typeof value !== 'number' || !isFinite(value)) {
+      return '—';
+    }
+    return value.toFixed(2);
+  }
 
-    TIER_ORDER.forEach(function (tier) {
-      var inTier = visible.filter(function (e) { return e.tier === tier; });
-      if (inTier.length === 0) { return; }
+  function renderTiers(tiers) {
+    tiersContainer.textContent = '';
+    if (!Array.isArray(tiers) || tiers.length === 0) {
+      var empty = document.createElement('p');
+      empty.className = 'inspector__empty';
+      empty.textContent = 'No tiers match the current filter.';
+      tiersContainer.appendChild(empty);
+      return;
+    }
 
-      var section = document.createElement("section");
-      section.className = "tier";
-      section.setAttribute("aria-label", "Tier " + tier);
+    tiers.forEach(function (tier) {
+      var section = document.createElement('section');
+      section.className = 'inspector__tier';
+      section.setAttribute('aria-labelledby', 'tier-' + tier.id);
 
-      var header = document.createElement("div");
-      header.className = "tier-header";
+      var header = document.createElement('div');
+      header.className = 'inspector__tier-header';
 
-      var name = document.createElement("h2");
-      name.className = "tier-name";
-      name.textContent = tier;
+      var name = document.createElement('h2');
+      name.className = 'inspector__tier-name';
+      name.id = 'tier-' + tier.id;
+      name.textContent = tier.name;
 
-      var ceiling = document.createElement("p");
-      ceiling.className = "tier-ceiling";
-      ceiling.textContent = "Ceiling: " + TIER_CEILINGS[tier].toFixed(1);
+      var ceiling = document.createElement('span');
+      ceiling.className = 'inspector__tier-ceiling';
+      ceiling.textContent = 'Ceiling: ' + formatWeight(tier.ceiling);
 
       header.appendChild(name);
       header.appendChild(ceiling);
       section.appendChild(header);
 
-      var list = document.createElement("ul");
-      list.className = "entity-list";
+      var list = document.createElement('ul');
+      list.className = 'inspector__entities';
 
-      inTier.forEach(function (entity) {
-        var li = document.createElement("li");
-        li.className = "entity";
+      if (!Array.isArray(tier.entities) || tier.entities.length === 0) {
+        var emptyItem = document.createElement('li');
+        emptyItem.className = 'inspector__empty';
+        emptyItem.textContent = 'No entities in this tier.';
+        list.appendChild(emptyItem);
+      } else {
+        tier.entities.forEach(function (entity) {
+          var item = document.createElement('li');
+          item.className = 'inspector__entity';
 
-        var id = document.createElement("span");
-        id.className = "entity-id";
-        id.textContent = entity.id;
+          var id = document.createElement('span');
+          id.className = 'inspector__entity-id';
+          id.textContent = entity.id;
 
-        var weight = document.createElement("span");
-        weight.className = "entity-weight";
-        weight.textContent = "Effective weight: " + computeEffectiveWeight(entity).toFixed(2);
+          var weight = document.createElement('span');
+          weight.className = 'inspector__entity-weight';
+          weight.textContent = 'Effective weight: ' + formatWeight(entity.effectiveWeight);
 
-        li.appendChild(id);
-        li.appendChild(weight);
-        list.appendChild(li);
-      });
+          item.appendChild(id);
+          item.appendChild(weight);
+          list.appendChild(item);
+        });
+      }
 
       section.appendChild(list);
-      els.tiers.appendChild(section);
+      tiersContainer.appendChild(section);
     });
   }
 
-  function fetchWeights(filter) {
-    state.lastRequestedFilter = filter;
-    setLoading(true);
+  function load(filter) {
+    lastFilter = filter;
+    var seq = ++requestSeq;
     clearError();
+    setLoading(true);
 
-    var url = "/api/weights";
-    if (filter && filter !== "all") {
-      url += "?tier=" + encodeURIComponent(filter);
+    var url = API_URL;
+    if (filter) {
+      url += '?filter=' + encodeURIComponent(filter);
     }
 
-    return fetch(url, { headers: { Accept: "application/json" } })
+    fetch(url, { headers: { Accept: 'application/json' } })
       .then(function (response) {
         if (!response.ok) {
-          throw new Error("Request failed with status " + response.status);
+          throw new Error('Request failed with status ' + response.status);
         }
         return response.json();
       })
       .then(function (data) {
-        var entities = Array.isArray(data) ? data : (data && data.entities) || [];
-        renderTiers(entities);
+        if (seq !== requestSeq) {
+          return;
+        }
         setLoading(false);
+        renderTiers(data && data.tiers);
       })
       .catch(function (err) {
+        if (seq !== requestSeq) {
+          return;
+        }
         setLoading(false);
-        showError("Could not load weights: " + err.message);
+        showError('Unable to load the weight inspector. ' + (err && err.message ? err.message : ''));
       });
   }
 
-  els.form.addEventListener("submit", function (event) {
+  form.addEventListener('submit', function (event) {
     event.preventDefault();
-    state.filter = els.filter.value;
-    fetchWeights(state.filter);
+    load(filterInput.value.trim());
   });
 
-  els.retry.addEventListener("click", function () {
-    els.filter.value = state.lastRequestedFilter;
-    state.filter = state.lastRequestedFilter;
-    fetchWeights(state.lastRequestedFilter);
+  retryButton.addEventListener('click', function () {
+    load(lastFilter);
   });
 
-  fetchWeights(state.filter);
+  load('');
 })();
