@@ -1,0 +1,9 @@
+# Blind SHA-256 digest set for the anonymisation leak guard.
+#
+# Each non-comment line is a lowercase hex SHA-256 digest of a blocked token.
+# Plaintext tokens are NEVER stored here - only their digests - so this file
+# cannot itself become a leak vector.
+#
+# Populate this file with digests of the real names that must never appear in
+# code, prompts, logs, or context. Example (do not commit real names):
+#   printf '%s' 'SomeBlockedName' | sha256sum

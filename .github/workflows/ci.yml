@@ -1,25 +1,40 @@
 name: CI
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
   push:
-    branches:
-      - main
+    branches: [ "**" ]
+  pull_request:
+    branches: [ "**" ]
 
 jobs:
-  backend-verification:
-    name: Backend Verification
+  build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up JDK 21
+      - name: Set up JDK
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '21'
+          distribution: temurin
+          java-version: '17'
 
-      - name: Run Maven tests
-        run: mvn clean test
+      - name: Anonymisation leak guard (blocking)
+        run: |
+          set -euo pipefail
+          if [ "${ENEIK_LEAK_GUARD_ENABLED:-true}" = "false" ]; then
+            echo "::warning::Anonymisation leak guard is DISABLED via ENEIK_LEAK_GUARD_ENABLED=false - anonymisation is UNENFORCED for this run."
+            exit 0
+          fi
+          python3 scripts/entity_leak_guard.py --root . --log build/leak-guard.log
+          echo "Leak guard passed; scanned artifact count recorded in build/leak-guard.log"
+
+      - name: Build and test
+        run: mvn -B -ntp verify
+
+      - name: Upload leak guard log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: leak-guard-log
+          path: build/leak-guard.log
+          if-no-files-found: ignore
