@@ -1,15 +1,16 @@
 package com.eneik.factory.weight;
 
 /**
- * Rigid designation of the three weight tiers.
+ * Canonical weight tier: the single source of truth for a tier's base weight
+ * and its hard ceiling.
  *
- * <p>Each tier carries its base weight and its hard ceiling. These are the
- * only authoritative values in the system: any other place that needs a tier
- * ceiling must read it from here, never re-declare it.
+ * <p>Rigid designation: the enum constant name fixes the tier's meaning across
+ * every module. Base weight and ceiling live here and nowhere else, so no code
+ * path can invent a looser ceiling for the same tier.
  */
 public enum Tier {
 
-    /** Classical floor: base 1.0, hard ceiling 1.5. */
+    /** Base classical floor: base 1.0, hard ceiling 1.5. */
     T1(1.0d, 1.5d),
 
     /** Transitional layer: base 2.5, ceiling 4.0. */
