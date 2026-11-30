@@ -14,8 +14,13 @@ Design invariants (BARCAN-TAG-07):
   * Exit code is the gate: 0 = clean, 1 = leak found, 2 = usage/config error.
 
 Usage:
-    python3 scripts/entity_leak_guard.py [--root PATH] [--registry PATH]
-                                          [--json] [--quiet]
+    ENTITY_LEAK_GUARD_SALT=... python3 scripts/entity_leak_guard.py \
+        [--root PATH] [--registry PATH] [--salt SALT] [--json] [--quiet]
+
+The salt is a secret supplied via the ENTITY_LEAK_GUARD_SALT environment
+variable or --salt. Without it the guard fails loudly (exit 2) rather than
+silently passing: an unsalted digest set is brute-forceable back to plaintext
+and would defeat the purpose of a blind guard.
 """
 
 from __future__ import annotations
@@ -84,6 +89,9 @@ BINARY_EXTENSIONS: Set[str] = {
 MAX_FILE_BYTES = 8 * 1024 * 1024  # 8 MiB per file; larger files are skipped.
 HASH_PREFIX_LEN = 12
 
+# Environment variable carrying the shared salt. Never committed.
+SALT_ENV_VAR = "ENTITY_LEAK_GUARD_SALT"
+
 # A token is a maximal run of characters that could plausibly form a name.
 # We hash every candidate token and every adjacent token pair so that names
 # containing separators (spaces, dots, dashes) are still matched without the
@@ -139,15 +147,24 @@ class RegistryError(RuntimeError):
     """Raised when the blocked-hash registry is missing or malformed."""
 
 
+class SaltError(RuntimeError):
+    """Raised when the required salt is missing or empty."""
+
+
 # ---------------------------------------------------------------------------
 # Hashing helpers
 # ---------------------------------------------------------------------------
 
 
-def sha256_hex(value: str) -> str:
-    """Return the lowercase hex SHA-256 digest of a UTF-8 string."""
+def sha256_hex(value: str, salt: str) -> str:
+    """Return the lowercase hex SHA-256 digest of ``salt`` + ``value``.
 
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+    The salt is prepended so that a leaked digest set cannot be reversed by
+    hashing a candidate dictionary: an attacker without the salt cannot
+    reproduce any digest. The salt itself is never written to the report.
+    """
+
+    return hashlib.sha256((salt + value).encode("utf-8")).hexdigest()
 
 
 def normalise_hash(value: str) -> str:
@@ -271,6 +288,7 @@ def iter_candidate_tokens(line: str) -> Iterator[str]:
 def scan_line(
     line: str,
     blocked: Set[str],
+    salt: str,
     path: str,
     line_number: int,
     report: ScanReport,
@@ -278,7 +296,7 @@ def scan_line(
     """Hash every candidate on ``line`` and record any registry hit."""
 
     for candidate in iter_candidate_tokens(line):
-        digest = sha256_hex(candidate)
+        digest = sha256_hex(candidate, salt)
         report.hashes_compared += 1
         if digest in blocked:
             report.matches.append(
@@ -290,7 +308,9 @@ def scan_line(
             )
 
 
-def scan_file(path: str, blocked: Set[str], report: ScanReport) -> None:
+def scan_file(
+    path: str, blocked: Set[str], salt: str, report: ScanReport
+) -> None:
     """Scan a single file, recording matches into ``report``."""
 
     try:
@@ -304,7 +324,7 @@ def scan_file(path: str, blocked: Set[str], report: ScanReport) -> None:
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
             report.files_scanned += 1
             for line_number, line in enumerate(handle, start=1):
-                scan_line(line, blocked, path, line_number, report)
+                scan_line(line, blocked, salt, path, line_number, report)
     except OSError:
         return
 
@@ -317,14 +337,20 @@ def scan_file(path: str, blocked: Set[str], report: ScanReport) -> None:
 def scan(
     root: str,
     blocked: Set[str],
+    salt: str,
     files: Optional[Iterable[str]] = None,
 ) -> ScanReport:
-    """Scan ``root`` (or an explicit ``files`` list) against ``blocked``."""
+    """Scan ``root`` (or an explicit ``files`` list) against ``blocked``.
+
+    A missing scan target is a configuration error, not a clean result: a
+    silently empty walk would let a misconfigured gate pass. Callers must
+    therefore validate ``root`` before calling; ``main`` does so and exits 2.
+    """
 
     report = ScanReport(registry_size=len(blocked))
     targets: Iterable[str] = files if files is not None else iter_scannable_files(root)
     for path in targets:
-        scan_file(path, blocked, report)
+        scan_file(path, blocked, salt, report)
     return report
 
 
@@ -363,6 +389,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="path to the blocked-hash registry JSON",
     )
     parser.add_argument(
+        "--salt",
+        default=None,
+        help=(
+            "shared salt for digest computation (default: read from the "
+            "%s environment variable)" % SALT_ENV_VAR
+        ),
+    )
+    parser.add_argument(
         "--json",
         dest="as_json",
         action="store_true",
@@ -376,8 +410,39 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def resolve_salt(cli_salt: Optional[str]) -> str:
+    """Return the salt from ``--salt`` or the environment, or raise.
+
+    An empty or missing salt is a hard error: unsalted digests are
+    brute-forceable and would turn the guard into the leak it exists to
+    prevent.
+    """
+
+    salt = cli_salt if cli_salt is not None else os.environ.get(SALT_ENV_VAR)
+    if salt is None or salt == "":
+        raise SaltError(
+            "no salt supplied; set %s or pass --salt (an unsalted digest set "
+            "is reversible and defeats the blind guard)" % SALT_ENV_VAR
+        )
+    return salt
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
+
+    try:
+        salt = resolve_salt(args.salt)
+    except SaltError as exc:
+        print("entity_leak_guard: %s" % exc, file=sys.stderr)
+        return 2
+
+    if not os.path.isdir(args.root):
+        print(
+            "entity_leak_guard: scan target does not exist or is not a "
+            "directory: %s" % args.root,
+            file=sys.stderr,
+        )
+        return 2
 
     try:
         blocked = load_blocked_hashes(args.registry)
@@ -385,7 +450,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("entity_leak_guard: %s" % exc, file=sys.stderr)
         return 2
 
-    report = scan(args.root, blocked)
+    report = scan(args.root, blocked, salt)
 
     if not args.quiet:
         if args.as_json:
