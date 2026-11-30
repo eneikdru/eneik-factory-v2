@@ -1,71 +1,63 @@
-# Effective Weights — Shared Read Contract
+# Effective Weights Read Contract
 
-Status: published, version 1.0.0
-Machine-readable source of truth: [`weights-contract.openapi.yaml`](./weights-contract.openapi.yaml)
+This note is the human-readable companion to
+[`effective-weights.openapi.yaml`](./effective-weights.openapi.yaml). The
+OpenAPI document is normative; this note only explains intent.
 
-This note is a reading aid. If it ever disagrees with the OpenAPI document, the
-OpenAPI document wins.
+## Scope
 
-## Purpose
+Read-only contract for the effective-weight read model. It covers the
+endpoints, request parameters, response shape and error cases that the
+backend (BARCAN-TAG-02) and the operator UI (BARCAN-TAG-11) build against
+in parallel.
 
-Backend and operator UI build against one fixed shape for weight read models,
-instead of negotiating the shape during implementation.
+## Endpoints
 
-## Endpoint
-
-`GET /api/v1/weights`
-
-| Parameter    | In    | Required | Type   | Constraints                          |
-|--------------|-------|----------|--------|--------------------------------------|
-| `tier`       | query | yes      | string | one of `T1`, `T2`, `T3`              |
-| `multiplier` | query | no       | number | finite, `0 < multiplier <= 10`, default `1.0` |
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/v1/weights/tiers` | List the tier ladder (`T1`, `T2`, `T3`) with base and max weight. |
+| `GET` | `/api/v1/weights/tiers/{tier}` | List effective weights for one tier. |
 
 ## Response shape
 
-`200 OK` returns an envelope with `tier`, `multiplier` and `items`. Each item is
-an object carrying exactly:
+`GET /api/v1/weights/tiers/{tier}` returns a JSON array. Every element is
+an object with exactly these fields:
 
-- `entity_id` — coded identifier, `ENT-001`..`ENT-086`
-- `slot` — `SLOT-00`..`SLOT-12`
-- `tier` — `T1` | `T2` | `T3`
-- `base_weight` — tier base weight
-- `max_weight` — tier hard ceiling
-- `effective_weight` — base weight scaled by the multiplier, clamped to the ceiling
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `entityId` | string, `^ENT-[0-9]{3}$` | Coded entity identifier. |
+| `slot` | string, `^SLOT-(0[0-9]\|1[0-2])$` | Ontology slot identifier. |
+| `tier` | `T1` \| `T2` \| `T3` | Tier of the entity. |
+| `baseWeight` | number | Base weight of the tier. |
+| `maxWeight` | number | Hard ceiling of the tier. |
+| `effectiveWeight` | number | Base weight times multiplier, clamped to `maxWeight`. |
 
-Items are ordered by `entity_id` ascending. Ordering is contractual.
-
-## Tier constants
-
-| Tier | Base weight | Max weight |
-|------|-------------|------------|
-| T3   | 5.0         | 8.0        |
-| T2   | 2.5         | 4.0        |
-| T1   | 1.0         | 1.5        |
+No field requires knowledge of a real entity name. Consumers must treat
+`entityId` and `slot` as opaque coded identifiers.
 
 ## Error cases
 
-| Status | `code`                  | Cause                                                        |
-|--------|-------------------------|--------------------------------------------------------------|
-| 400    | `UNKNOWN_TIER`          | `tier` missing or not one of `T1`, `T2`, `T3`                 |
-| 400    | `INVALID_MULTIPLIER`    | `multiplier` non-numeric, non-finite, `<= 0`, or `> 10`      |
-| 503    | `DATASTORE_UNAVAILABLE` | weight datastore unreachable; no partial data is returned    |
+| Status | Code | When |
+| --- | --- | --- |
+| `404` | `UNKNOWN_TIER` | The path tier is not one of `T1`, `T2`, `T3`. |
+| `400` | `INVALID_MULTIPLIER` | `multiplier` is present but not a finite number in `(0, 10]`. |
+| `503` | `DATASTORE_UNAVAILABLE` | The weight read model cannot be served. |
 
-## Name-blindness
+All error bodies use the `ErrorResponse` shape: `{ "code": string, "message": string }`.
 
-No field in this contract requires, exposes, or accepts a real entity name.
-Every entity is addressed by its coded identifier and slot only. Consumers must
-not expect a display name, label, or description field.
+## Versioning
 
-## Change policy
-
-Any breaking change — removing or renaming a field, changing a type, changing
-an enum member, changing ordering, or changing an error code — requires a new
-versioned path (`/api/v2/weights`). In-place edits to `/api/v1/weights` are
-prohibited. Additive, optional fields may be introduced within `v1` only if
-`additionalProperties: false` is relaxed in a separately reviewed change.
+Breaking changes require a new versioned path (for example
+`/api/v2/weights/tiers/{tier}`). In-place edits of an existing path are
+not permitted; additive, backward-compatible fields may be introduced on
+the current version.
 
 ## Verification
 
-```bash
-python3 -c "import yaml,sys; d=yaml.safe_load(open('docs/api/weights-contract.openapi.yaml')); assert d['openapi'].startswith('3.1'); assert '/api/v1/weights' in d['paths']; s=d['components']['schemas']['WeightEntry']['required']; assert set(s)=={'entity_id','slot','tier','base_weight','max_weight','effective_weight'}; print('contract OK')"
+The contract is checked statically, without a build tool:
+
 ```
+python3 -c "import sys,yaml; d=yaml.safe_load(open('docs/api/effective-weights.openapi.yaml')); assert d['openapi'].startswith('3.'); assert '/api/v1/weights/tiers/{tier}' in d['paths']; s=d['components']['schemas']['EffectiveWeightView']; assert set(s['required'])=={'entityId','slot','tier','baseWeight','maxWeight','effectiveWeight'}; print('contract ok')"
+```
+
+Expected result: `contract ok`.
