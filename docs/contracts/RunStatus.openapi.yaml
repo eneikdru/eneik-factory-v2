@@ -1,0 +1,130 @@
+openapi: 3.0.3
+info:
+  title: Run Status Contract
+  version: 1.0.0
+  description: |
+    Shared run-status contract for operator surfaces.
+    Both backend and frontend build against this specification in parallel.
+    This contract intentionally exposes only run-level status information and
+    never references internal worker implementation details.
+servers:
+  - url: /
+paths:
+  /runs/{runId}/status:
+    get:
+      operationId: getRunStatus
+      summary: Get the current status of a run
+      description: |
+        Returns a cheap status snapshot for a run. When no transition has
+        occurred since the caller's last observation, the response still
+        carries the same monotonic `version` and does not include full history.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          description: Stable identifier of the run.
+          schema:
+            type: string
+            format: uuid
+        - name: ifNoneMatchVersion
+          in: query
+          required: false
+          description: |
+            Optional monotonic version the caller already holds. If the run's
+            current version equals this value, the server may respond with
+            304 Not Modified and no body.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+      responses:
+        '200':
+          description: Current run status snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatus'
+        '304':
+          description: No transition has occurred since the supplied version.
+        '404':
+          description: Unknown run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Illegal transition requested or observed for this run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Datastore unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  schemas:
+    RunStatus:
+      type: object
+      description: |
+        Snapshot of a run's status. Contains no internal worker implementation
+        details; only run-level lifecycle information.
+      required:
+        - runId
+        - version
+        - currentStage
+        - attemptCounts
+      properties:
+        runId:
+          type: string
+          format: uuid
+          description: Stable identifier of the run.
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Monotonic version of this run's status. Increases strictly on every
+            transition. Callers use it to poll cheaply and detect changes.
+        currentStage:
+          type: string
+          description: Identifier of the stage the run is currently in.
+        lastCompletedStage:
+          type: string
+          nullable: true
+          description: |
+            Identifier of the most recently completed stage, or null if no
+            stage has completed yet.
+        attemptCounts:
+          type: object
+          description: |
+            Map of stage identifier to the number of attempts made for that
+            stage. Absent stages have zero attempts.
+          additionalProperties:
+            type: integer
+            format: int32
+            minimum: 0
+        failureReason:
+          type: string
+          nullable: true
+          description: |
+            Human-readable failure reason when the run has failed, otherwise
+            null. Never contains internal worker implementation details.
+    Error:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable error code.
+          enum:
+            - UNKNOWN_RUN
+            - ILLEGAL_TRANSITION
+            - DATASTORE_UNAVAILABLE
+        message:
+          type: string
+          description: Human-readable error message.
