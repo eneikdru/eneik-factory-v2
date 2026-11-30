@@ -2,12 +2,119 @@ package com.eneik.factory.weight;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class EffectiveWeightCalculatorTest {
 
+    /**
+     * The falsification matrix: every value the brief enumerates, plus the
+     * boundary values around each tier ceiling. Kept as a single source so the
+     * tested matrix size can be reported rather than guessed.
+     */
+    private static final List<Double> MULTIPLIER_MATRIX = List.of(
+            0.0d,
+            1.0d,
+            1.5d,
+            2.0d,
+            10.0d,
+            1.0e6d,
+            -1.0d,
+            Double.NaN,
+            Double.POSITIVE_INFINITY,
+            Double.NEGATIVE_INFINITY);
+
     private final EffectiveWeightCalculator calculator = new EffectiveWeightCalculator();
+
+    static Stream<Arguments> acceptedMultipliers() {
+        List<Arguments> cases = new ArrayList<>();
+        for (Tier tier : Tier.values()) {
+            for (Double multiplier : MULTIPLIER_MATRIX) {
+                if (multiplier != null && !multiplier.isNaN()
+                        && !multiplier.isInfinite() && multiplier >= 0.0d) {
+                    cases.add(Arguments.of(tier, multiplier));
+                }
+            }
+        }
+        return cases.stream();
+    }
+
+    static Stream<Arguments> rejectedMultipliers() {
+        List<Arguments> cases = new ArrayList<>();
+        for (Tier tier : Tier.values()) {
+            cases.add(Arguments.of(tier, -1.0d));
+            cases.add(Arguments.of(tier, Double.NaN));
+            cases.add(Arguments.of(tier, Double.POSITIVE_INFINITY));
+            cases.add(Arguments.of(tier, Double.NEGATIVE_INFINITY));
+            cases.add(Arguments.of(tier, null));
+        }
+        return cases.stream();
+    }
+
+    @ParameterizedTest(name = "{0} x {1} stays within ceiling")
+    @MethodSource("acceptedMultipliers")
+    void acceptedMultiplierNeverExceedsTierCeiling(Tier tier, double multiplier) {
+        double result = calculator.compute(tier, multiplier);
+        assertTrue(result <= tier.ceiling(),
+                () -> tier + " x " + multiplier + " produced " + result
+                        + " above ceiling " + tier.ceiling());
+        assertTrue(result >= 0.0d,
+                () -> tier + " x " + multiplier + " produced a negative weight " + result);
+    }
+
+    @ParameterizedTest(name = "{0} x {1} raises typed validation error")
+    @MethodSource("rejectedMultipliers")
+    void rejectedMultiplierRaisesTypedValidationError(Tier tier, Double multiplier) {
+        WeightValidationException ex = assertThrows(WeightValidationException.class,
+                () -> calculator.compute(tier, multiplier));
+        assertEquals("multiplier", ex.field());
+    }
+
+    @Test
+    void t1CeilingHoldsAcrossTheWholeMatrix() {
+        for (Double multiplier : MULTIPLIER_MATRIX) {
+            if (multiplier == null || multiplier.isNaN() || multiplier.isInfinite()
+                    || multiplier < 0.0d) {
+                continue;
+            }
+            double result = calculator.compute(Tier.T1, multiplier);
+            assertTrue(result <= 1.5d, "T1 x " + multiplier + " = " + result + " exceeds 1.5");
+        }
+    }
+
+    @Test
+    void tierOrderIsPreservedForEveryAcceptedMultiplier() {
+        for (Double multiplier : MULTIPLIER_MATRIX) {
+            if (multiplier == null || multiplier.isNaN() || multiplier.isInfinite()
+                    || multiplier < 0.0d) {
+                continue;
+            }
+            double t1 = calculator.compute(Tier.T1, multiplier);
+            double t2 = calculator.compute(Tier.T2, multiplier);
+            double t3 = calculator.compute(Tier.T3, multiplier);
+            assertTrue(t1 <= t2, "T1 must not outrank T2 at multiplier " + multiplier);
+            assertTrue(t2 <= t3, "T2 must not outrank T3 at multiplier " + multiplier);
+        }
+    }
+
+    @Test
+    void testedMatrixSizeIsReported() {
+        long accepted = acceptedMultipliers().count();
+        long rejected = rejectedMultipliers().count();
+        assertTrue(accepted > 0L, "accepted matrix must not be empty");
+        assertTrue(rejected > 0L, "rejected matrix must not be empty");
+        System.out.println("EffectiveWeight falsification matrix: "
+                + accepted + " accepted cases, " + rejected + " rejected cases, "
+                + (accepted + rejected) + " total");
+    }
 
     @Test
     void t3WithLargeMultiplierIsClampedToCeiling() {
