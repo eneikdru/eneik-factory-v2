@@ -1,0 +1,7 @@
+# Coded entity registry. Tab-separated: code, slot, kind, base_weight, max_weight.
+# No real-name column exists here by design; codes are the only identity.
+ENT-042	SLOT-ALPHA	T3	5.0	8.0
+ENT-043	SLOT-ALPHA	T2	2.5	4.0
+ENT-044	SLOT-ALPHA	T1	1.0	1.5
+ENT-101	SLOT-BETA	T2	2.5	4.0
+ENT-102	SLOT-BETA	T1	1.0	1.5

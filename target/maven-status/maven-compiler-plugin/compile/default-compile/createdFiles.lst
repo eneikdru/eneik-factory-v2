@@ -1,0 +1,6 @@
+com/eneik/registry/RegistryController.class
+com/eneik/registry/RegistryEntry.class
+com/eneik/registry/RegistryLookupService.class
+com/eneik/registry/RegistryErrorCode.class
+com/eneik/registry/RegistryConfiguration.class
+com/eneik/registry/RegistryLookupException.class
