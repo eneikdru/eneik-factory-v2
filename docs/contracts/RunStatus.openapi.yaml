@@ -1,0 +1,208 @@
+openapi: 3.0.3
+info:
+  title: Run Status Contract
+  version: 1.0.0
+  description: |
+    Shared contract for the operator run-status surface.
+    Backend and operator UI build against this document in parallel.
+    The contract intentionally exposes only run-level state; it does not
+    reference any internal worker, queue, or orchestration implementation.
+servers:
+  - url: /
+paths:
+  /api/runs/{runId}/status:
+    get:
+      operationId: getRunStatus
+      summary: Get the current status of a run
+      description: |
+        Returns the current status snapshot for a run. When no transition
+        has occurred since the caller's last observed version, the response
+        is cheap and carries the same monotonic version rather than full
+        history.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          description: Stable identifier of the run.
+          schema:
+            type: string
+            format: uuid
+        - name: ifNoneMatchVersion
+          in: query
+          required: false
+          description: |
+            Optional client-held monotonic version. When supplied and equal
+            to the current version, the server may respond with 304 Not Modified
+            and no body.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+      responses:
+        '200':
+          description: Current run status snapshot.
+          headers:
+            ETag:
+              description: Monotonic version of the returned snapshot, quoted.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatus'
+        '304':
+          description: No transition since the supplied version; no body.
+        '404':
+          description: Unknown run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Datastore unavailable; retry later.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/runs/{runId}/transitions:
+    post:
+      operationId: requestRunTransition
+      summary: Request a state transition for a run
+      description: |
+        Requests a transition of the run to a new stage. The server must apply
+        the transition atomically against the currently observed status; a
+        concurrent change that makes the requested transition illegal yields
+        409 Conflict.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransitionRequest'
+      responses:
+        '200':
+          description: Transition accepted; returns the new status snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatus'
+        '404':
+          description: Unknown run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Illegal transition for the run's current stage.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Datastore unavailable; retry later.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  schemas:
+    RunStatus:
+      type: object
+      required:
+        - runId
+        - version
+        - currentStage
+        - attemptCounts
+      properties:
+        runId:
+          type: string
+          format: uuid
+          description: Stable identifier of the run.
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Monotonic version of this snapshot. Increases by at least one on
+            every observed transition; unchanged when nothing has happened.
+        currentStage:
+          type: string
+          description: Stage the run is currently in.
+          enum:
+            - QUEUED
+            - RUNNING
+            - SUCCEEDED
+            - FAILED
+            - CANCELLED
+        lastCompletedStage:
+          type: string
+          nullable: true
+          description: Most recently completed stage, or null if none yet.
+          enum:
+            - QUEUED
+            - RUNNING
+            - SUCCEEDED
+            - FAILED
+            - CANCELLED
+        attemptCounts:
+          type: object
+          description: Attempt counts keyed by stage name.
+          additionalProperties:
+            type: integer
+            minimum: 0
+        failureReason:
+          type: string
+          nullable: true
+          description: Human-readable failure reason, present only when the run has failed.
+        updatedAt:
+          type: string
+          format: date-time
+          description: Timestamp of the last transition, in RFC 3339 form.
+    TransitionRequest:
+      type: object
+      required:
+        - targetStage
+        - expectedVersion
+      properties:
+        targetStage:
+          type: string
+          enum:
+            - QUEUED
+            - RUNNING
+            - SUCCEEDED
+            - FAILED
+            - CANCELLED
+        expectedVersion:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Version the caller observed. The server rejects the request with
+            409 if the run's current version differs, preventing lost updates.
+        failureReason:
+          type: string
+          nullable: true
+          description: Required when targetStage is FAILED; ignored otherwise.
+    ErrorResponse:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable error code.
+          enum:
+            - UNKNOWN_RUN
+            - ILLEGAL_TRANSITION
+            - DATASTORE_UNAVAILABLE
+        message:
+          type: string
+          description: Human-readable explanation.
