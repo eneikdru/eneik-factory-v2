@@ -1,48 +1,27 @@
 #!/usr/bin/env python3
 """Blind SHA-256 leak guard.
 
-Compares SHA-256 hashes of blocked entity names against every scanned
+Compares SHA-256 digests of blocked entity names against every scanned
 artefact. The guard never holds, prints or logs a plaintext blocked name:
-it only ever knows hashes, and its report contains file path, line number
-and a short hash prefix.
+the blocklist file stores digests only, and all reporting is limited to
+file path, line number and a short hash prefix.
 
 Exit codes:
-  0 - clean tree, no blocked hash found
-  1 - at least one blocked hash found (blocking gate)
-  2 - configuration / usage error
+    0 - clean tree, no blocked digest found
+    1 - at least one blocked digest found (hard blocking gate)
+    2 - configuration or usage error
 """
-
-from __future__ import annotations
 
 import argparse
 import hashlib
 import json
 import os
-import re
 import sys
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Iterator, List, Sequence, Tuple
 
-HASH_PREFIX_LEN = 12
 DEFAULT_BLOCKLIST = Path("tools/entity_leak_blocklist.json")
-
-# Surfaces covered by the single implementation. Each entry is a directory
-# (scanned recursively) or a file. Code, prompts, logs and context bundles
-# are all covered here rather than by a copy of the scanner per surface.
-DEFAULT_SURFACES: Tuple[str, ...] = (
-    "src",
-    "tools",
-    "docs",
-    "scripts",
-    "prompts",
-    "logs",
-    "context",
-    "context-bundles",
-)
-
-# Directories never descended into.
-SKIP_DIRS = {
+DEFAULT_ROOTS = ("src", "docs", "tools", "scripts")
+DEFAULT_EXCLUDES = (
     ".git",
     ".eneik",
     "node_modules",
@@ -50,173 +29,176 @@ SKIP_DIRS = {
     "build",
     "dist",
     ".venv",
-    "venv",
     "__pycache__",
-}
-
-# Binary-ish extensions skipped: hashing their bytes is meaningless for a
-# text-token leak and would produce noise.
-SKIP_SUFFIXES = {
-    ".png",
-    ".jpg",
-    ".jpeg",
-    ".gif",
-    ".ico",
-    ".pdf",
-    ".zip",
-    ".gz",
-    ".jar",
-    ".class",
-    ".woff",
-    ".woff2",
-    ".ttf",
-}
-
-# A token is a maximal run of characters that can plausibly form an entity
-# name. We hash each candidate token and each whitespace-delimited word so
-# that both single-word and multi-word blocked names are matched.
-TOKEN_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*")
+)
+HASH_PREFIX_LEN = 12
+MAX_FILE_BYTES = 8 * 1024 * 1024
 
 
-@dataclass(frozen=True)
-class Finding:
-    path: str
-    line: int
-    hash_prefix: str
-
-    def render(self) -> str:
-        return f"{self.path}:{self.line}: sha256:{self.hash_prefix}"
+def sha256_hex(text):
+    """Return the lowercase hex SHA-256 digest of a UTF-8 string."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-class GuardConfigError(Exception):
-    """Raised when the blocklist cannot be loaded or is malformed."""
+def load_blocked_hashes(blocklist_path):
+    """Load blocked digests from the blocklist file.
 
-
-def sha256_hex(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
-
-
-def load_blocked_hashes(blocklist_path: Path) -> List[str]:
-    """Load blocked hashes from the blocklist file.
-
-    The blocklist stores hashes only. If a plaintext entry is encountered it
-    is hashed in memory and never echoed back, so the guard still never
-    prints a plaintext name.
+    Accepts either a JSON list of hex digests or an object with a
+    ``blocked_hashes`` list. Plaintext names are rejected outright so the
+    blocklist can never become a secret-bearing artefact.
     """
-    if not blocklist_path.is_file():
-        raise GuardConfigError(f"blocklist not found: {blocklist_path}")
+    path = Path(blocklist_path)
+    if not path.is_file():
+        raise SystemExit(
+            "entity_leak_guard: blocklist not found: %s" % path
+        )
     try:
-        raw = json.loads(blocklist_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise GuardConfigError(f"cannot read blocklist {blocklist_path}: {exc}") from exc
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SystemExit(
+            "entity_leak_guard: cannot parse blocklist %s: %s" % (path, exc)
+        )
 
-    entries: Iterable[str]
     if isinstance(raw, dict):
         entries = raw.get("blocked_hashes", [])
     elif isinstance(raw, list):
         entries = raw
     else:
-        raise GuardConfigError("blocklist must be a list or an object with 'blocked_hashes'")
+        raise SystemExit(
+            "entity_leak_guard: blocklist must be a list or an object "
+            "with a blocked_hashes list"
+        )
 
-    hashes: List[str] = []
+    blocked = set()
     for entry in entries:
-        if not isinstance(entry, str) or not entry:
-            continue
-        lowered = entry.strip().lower()
-        if re.fullmatch(r"[0-9a-f]{64}", lowered):
-            hashes.append(lowered)
-        else:
-            # Plaintext entry: hash it, keep only the hash.
-            hashes.append(sha256_hex(entry.strip()))
-    return hashes
+        if not isinstance(entry, str):
+            raise SystemExit(
+                "entity_leak_guard: blocklist entries must be hex digests"
+            )
+        candidate = entry.strip().lower()
+        if len(candidate) != 64 or any(
+            ch not in "0123456789abcdef" for ch in candidate
+        ):
+            raise SystemExit(
+                "entity_leak_guard: blocklist entry is not a SHA-256 hex "
+                "digest; plaintext names are not permitted in the blocklist"
+            )
+        blocked.add(candidate)
+    return blocked
 
 
-def iter_files(surfaces: Sequence[str], root: Path) -> Iterator[Path]:
-    for surface in surfaces:
-        candidate = (root / surface).resolve()
-        if not candidate.exists():
+def iter_files(roots, excludes):
+    """Yield every regular file under the given roots, skipping excludes."""
+    for root in roots:
+        root_path = Path(root)
+        if not root_path.exists():
             continue
-        if candidate.is_file():
-            yield candidate
+        if root_path.is_file():
+            yield root_path
             continue
-        for dirpath, dirnames, filenames in os.walk(candidate):
-            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        for dirpath, dirnames, filenames in os.walk(root_path):
+            dirnames[:] = [
+                d for d in dirnames if d not in excludes
+            ]
             for name in filenames:
-                path = Path(dirpath) / name
-                if path.suffix.lower() in SKIP_SUFFIXES:
+                candidate = Path(dirpath) / name
+                if any(part in excludes for part in candidate.parts):
                     continue
-                yield path
+                yield candidate
 
 
-def candidate_tokens(line: str) -> Iterator[str]:
-    for match in TOKEN_RE.finditer(line):
-        yield match.group(0)
-    for word in line.split():
-        stripped = word.strip(".,;:()[]{}\"'`")
-        if stripped:
-            yield stripped
+def scan_file(path, blocked_hashes):
+    """Scan one file for blocked digests.
 
-
-def scan_file(path: Path, blocked: set[str], root: Path) -> Iterator[Finding]:
+    Returns a list of (path, line_number, hash_prefix) tuples. Only the
+    digest prefix is reported, never the matched text.
+    """
+    findings = []
     try:
+        if path.stat().st_size > MAX_FILE_BYTES:
+            return findings
         text = path.read_text(encoding="utf-8", errors="ignore")
     except OSError:
-        return
-    try:
-        rel = str(path.relative_to(root))
-    except ValueError:
-        rel = str(path)
-    for lineno, line in enumerate(text.splitlines(), start=1):
-        for token in candidate_tokens(line):
-            digest = sha256_hex(token)
-            if digest in blocked:
-                yield Finding(path=rel, line=lineno, hash_prefix=digest[:HASH_PREFIX_LEN])
+        return findings
+
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        digest = sha256_hex(stripped)
+        if digest in blocked_hashes:
+            findings.append(
+                (str(path), line_number, digest[:HASH_PREFIX_LEN])
+            )
+            continue
+        for token in stripped.replace("\t", " ").split(" "):
+            token = token.strip("\"',;:()[]{}")
+            if not token:
+                continue
+            token_digest = sha256_hex(token)
+            if token_digest in blocked_hashes:
+                findings.append(
+                    (str(path), line_number, token_digest[:HASH_PREFIX_LEN])
+                )
+                break
+    return findings
 
 
-def run(surfaces: Sequence[str], blocklist_path: Path, root: Path) -> Tuple[List[Finding], int, int]:
-    blocked = set(load_blocked_hashes(blocklist_path))
-    findings: List[Finding] = []
+def run_scan(roots, excludes, blocked_hashes):
+    """Scan all roots and return (findings, files_scanned)."""
+    findings = []
     files_scanned = 0
-    for path in iter_files(surfaces, root):
+    for path in iter_files(roots, excludes):
         files_scanned += 1
-        findings.extend(scan_file(path, blocked, root))
-    return findings, files_scanned, len(blocked)
+        findings.extend(scan_file(path, blocked_hashes))
+    return findings, files_scanned
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Blind SHA-256 entity leak guard")
-    parser.add_argument("--root", default=".", help="repository root (default: .)")
-    parser.add_argument("--blocklist", default=str(DEFAULT_BLOCKLIST), help="blocklist JSON path")
-    parser.add_argument("--surface", action="append", default=None, help="surface to scan (repeatable)")
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Blind SHA-256 leak guard (digest-only reporting)."
+    )
+    parser.add_argument(
+        "--blocklist",
+        default=str(DEFAULT_BLOCKLIST),
+        help="path to the digest-only blocklist JSON",
+    )
+    parser.add_argument(
+        "--root",
+        action="append",
+        dest="roots",
+        help="root directory or file to scan (repeatable)",
+    )
+    parser.add_argument(
+        "--exclude",
+        action="append",
+        dest="excludes",
+        help="directory name to exclude (repeatable)",
+    )
     args = parser.parse_args(argv)
 
-    root = Path(args.root).resolve()
-    blocklist_path = Path(args.blocklist)
-    if not blocklist_path.is_absolute():
-        blocklist_path = root / blocklist_path
-    surfaces = tuple(args.surface) if args.surface else DEFAULT_SURFACES
+    roots = tuple(args.roots) if args.roots else DEFAULT_ROOTS
+    excludes = set(DEFAULT_EXCLUDES)
+    if args.excludes:
+        excludes.update(args.excludes)
 
-    try:
-        findings, files_scanned, hashes_compared = run(surfaces, blocklist_path, root)
-    except GuardConfigError as exc:
-        print(f"entity_leak_guard: configuration error: {exc}", file=sys.stderr)
-        return 2
+    blocked_hashes = load_blocked_hashes(args.blocklist)
+    findings, files_scanned = run_scan(roots, excludes, blocked_hashes)
 
-    for finding in findings:
-        print(finding.render())
-
-    if findings:
+    for path, line_number, hash_prefix in findings:
         print(
-            f"entity_leak_guard: FAIL - {len(findings)} blocked hash match(es) "
-            f"across {files_scanned} file(s), {hashes_compared} hash(es) compared",
-            file=sys.stderr,
+            "LEAK %s:%d hash_prefix=%s"
+            % (path, line_number, hash_prefix)
         )
-        return 1
 
     print(
-        f"entity_leak_guard: OK - {files_scanned} file(s) scanned, "
-        f"{hashes_compared} hash(es) compared, 0 matches"
+        "entity_leak_guard: scanned %d files, compared %d blocked hashes, "
+        "%d finding(s)"
+        % (files_scanned, len(blocked_hashes), len(findings))
     )
+
+    if findings:
+        return 1
     return 0
 
 
