@@ -1,4 +1,26 @@
-# Internal Delivery Notes
+# Internal
+
+## Measurement storage (slice 6c57f82d, BARCAN-TAG-08)
+
+Evidence baseline for pool telemetry and Shadow A/B runs is persisted by the
+Flyway migration `V20261129223435304__create_pool_measurement_evidence.sql`.
+
+### Tables
+
+- `configuration_window` — one row per configuration version; `closed_at` marks a
+  complete window. Calibration queries only read closed windows.
+- `task_identity` — stable identity shared by every attempt of the same task,
+  including requeues after worker failure.
+- `dispatch_attempt` — worker id, attempt ordinal, start/finish timestamps,
+  duration, outcome and the configuration version in force. Terminal state is
+  written with a guarded `UPDATE ... WHERE outcome IS NULL`.
+- `ab_run` — Shadow A/B arms keyed by `(correlation_id, arm)`; both arms of a run
+  share the same `correlation_id` and `task_input_ref`.
+
+### Verification
+
+`mvn -q -Dtest=MeasurementRepositoryTest test`
+ Delivery Notes
 
 This file holds internal delivery decisions produced by the Technical Product Manager role.
 Each decision is a short, reviewable record. Implementation slices must conform to the
