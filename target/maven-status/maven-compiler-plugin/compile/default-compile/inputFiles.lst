@@ -1,0 +1,7 @@
+/workspace/src/main/java/com/eneik/factory/run/RunEntity.java
+/workspace/src/main/java/com/eneik/factory/run/RunHistoryService.java
+/workspace/src/main/java/com/eneik/factory/run/RunRepository.java
+/workspace/src/main/java/com/eneik/factory/run/RunStatus.java
+/workspace/src/main/java/com/eneik/factory/run/StageOutcome.java
+/workspace/src/main/java/com/eneik/factory/run/StageTransitionEntity.java
+/workspace/src/main/java/com/eneik/factory/run/StageTransitionRepository.java
