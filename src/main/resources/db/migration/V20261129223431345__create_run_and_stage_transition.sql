@@ -1,33 +1,40 @@
--- Run persistence: authoritative run + stage-transition history.
--- BARCAN-TAG-08 slice: durable, atomic, CAS-guarded transition records.
+-- Run and stage-transition history for durable resume, diagnosis and stall detection.
+-- Single authoritative history: every stage transition is one row.
 
 CREATE TABLE run (
-    id              VARCHAR(64)  NOT NULL,
-    status          VARCHAR(32)  NOT NULL,
-    current_stage   VARCHAR(64),
-    last_heartbeat  TIMESTAMP    NOT NULL,
-    failure_reason  VARCHAR(512),
-    version         BIGINT       NOT NULL DEFAULT 0,
-    created_at      TIMESTAMP    NOT NULL,
-    updated_at      TIMESTAMP    NOT NULL,
-    CONSTRAINT pk_run PRIMARY KEY (id),
-    CONSTRAINT ck_run_status CHECK (status IN ('RUNNING', 'COMPLETED', 'FAILED', 'STALLED'))
+    id                  UUID PRIMARY KEY,
+    status              VARCHAR(32) NOT NULL,
+    current_stage       VARCHAR(128),
+    last_success_stage  VARCHAR(128),
+    attempt             INTEGER NOT NULL DEFAULT 0,
+    last_heartbeat_at   TIMESTAMPTZ,
+    failure_reason      VARCHAR(64),
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT run_status_check CHECK (
+        status IN ('PENDING', 'RUNNING', 'SUCCEEDED', 'FAILED', 'STALLED')
+    ),
+    CONSTRAINT run_attempt_non_negative CHECK (attempt >= 0)
 );
 
-CREATE INDEX ix_run_status_heartbeat ON run (status, last_heartbeat);
-
-CREATE TABLE run_stage_transition (
-    id           BIGINT       NOT NULL AUTO_INCREMENT,
-    run_id       VARCHAR(64)  NOT NULL,
-    stage        VARCHAR(64)  NOT NULL,
-    outcome      VARCHAR(32)  NOT NULL,
-    duration_ms  BIGINT       NOT NULL,
-    sequence_no  BIGINT       NOT NULL,
-    recorded_at  TIMESTAMP    NOT NULL,
-    CONSTRAINT pk_run_stage_transition PRIMARY KEY (id),
-    CONSTRAINT fk_run_stage_transition_run FOREIGN KEY (run_id) REFERENCES run (id),
-    CONSTRAINT uq_run_stage_transition_seq UNIQUE (run_id, sequence_no),
-    CONSTRAINT ck_run_stage_transition_outcome CHECK (outcome IN ('SUCCEEDED', 'FAILED', 'SKIPPED'))
+CREATE TABLE stage_transition (
+    id              BIGSERIAL PRIMARY KEY,
+    run_id          UUID NOT NULL REFERENCES run (id) ON DELETE CASCADE,
+    stage           VARCHAR(128) NOT NULL,
+    attempt         INTEGER NOT NULL,
+    outcome         VARCHAR(32) NOT NULL,
+    duration_millis BIGINT NOT NULL,
+    recorded_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT stage_transition_outcome_check CHECK (
+        outcome IN ('STARTED', 'SUCCEEDED', 'FAILED', 'SKIPPED')
+    ),
+    CONSTRAINT stage_transition_duration_non_negative CHECK (duration_millis >= 0),
+    CONSTRAINT stage_transition_attempt_non_negative CHECK (attempt >= 0),
+    CONSTRAINT stage_transition_unique_attempt UNIQUE (run_id, stage, attempt)
 );
 
-CREATE INDEX ix_run_stage_transition_run_stage ON run_stage_transition (run_id, stage);
+CREATE INDEX stage_transition_run_recorded_idx
+    ON stage_transition (run_id, recorded_at);
+
+CREATE INDEX run_status_heartbeat_idx
+    ON run (status, last_heartbeat_at);
