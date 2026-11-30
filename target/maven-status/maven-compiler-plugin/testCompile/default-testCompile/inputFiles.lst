@@ -1,0 +1,5 @@
+/workspace/src/test/java/com/eneik/factory/ontology/Entity.java
+/workspace/src/test/java/com/eneik/factory/ontology/Tier.java
+/workspace/src/test/java/com/eneik/factory/ontology/WeightValidationException.java
+/workspace/src/test/java/com/eneik/factory/ontology/WeightedEntityResolver.java
+/workspace/src/test/java/com/eneik/factory/ontology/WeightedEntityResolverFalsificationTest.java
