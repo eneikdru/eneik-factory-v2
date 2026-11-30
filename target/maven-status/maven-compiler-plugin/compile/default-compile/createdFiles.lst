@@ -1,0 +1,6 @@
+com/eneik/registry/TierWeight.class
+com/eneik/registry/EntityRegistry.class
+com/eneik/registry/EntityDefinition.class
+com/eneik/registry/TierTable.class
+com/eneik/registry/RegistryValidationException.class
+com/eneik/registry/RegistryEntity.class
