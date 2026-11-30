@@ -1,4 +1,4 @@
 {
-  "_comment": "Blind leak guard registry. Entries are SHA-256 hex digests of blocked names only. Never add a plaintext name here: the guard rejects any entry that is not a 64-character hex digest.",
-  "blocked_hashes": []
+  "description": "SHA-256 digests of blocked entity names. Plaintext names are never stored here; the guard compares digests only.",
+  "hashes": []
 }
