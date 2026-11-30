@@ -1,0 +1,9 @@
+com/eneik/registry/RegistryController.class
+com/eneik/registry/EntityRegistry.class
+com/eneik/registry/EntityRecord.class
+com/eneik/registry/RegistryException.class
+com/eneik/registry/RegistryLookupService.class
+com/eneik/registry/RegistryErrorCode.class
+com/eneik/registry/RegistryController$1.class
+com/eneik/registry/SlotRecord.class
+com/eneik/registry/RegistryConfiguration.class

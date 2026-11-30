@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "slots": [
+    {
+      "slot": "T3",
+      "base_weight": 5.0,
+      "max_weight": 8.0,
+      "members": ["ENT-042", "ENT-043", "ENT-044"]
+    },
+    {
+      "slot": "T2",
+      "base_weight": 2.5,
+      "max_weight": 4.0,
+      "members": ["ENT-021", "ENT-022"]
+    },
+    {
+      "slot": "T1",
+      "base_weight": 1.0,
+      "max_weight": 1.5,
+      "members": ["ENT-001", "ENT-002", "ENT-003"]
+    }
+  ],
+  "entities": [
+    { "code": "ENT-042", "slot": "T3", "kind": "capability", "label": "registry-core" },
+    { "code": "ENT-043", "slot": "T3", "kind": "capability", "label": "registry-audit" },
+    { "code": "ENT-044", "slot": "T3", "kind": "capability", "label": "registry-gate" },
+    { "code": "ENT-021", "slot": "T2", "kind": "service", "label": "lookup-service" },
+    { "code": "ENT-022", "slot": "T2", "kind": "service", "label": "slot-service" },
+    { "code": "ENT-001", "slot": "T1", "kind": "adapter", "label": "code-adapter" },
+    { "code": "ENT-002", "slot": "T1", "kind": "adapter", "label": "slot-adapter" },
+    { "code": "ENT-003", "slot": "T1", "kind": "adapter", "label": "error-adapter" }
+  ]
+}

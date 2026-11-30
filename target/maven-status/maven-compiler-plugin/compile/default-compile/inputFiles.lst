@@ -1,0 +1,8 @@
+/workspace/src/main/java/com/eneik/registry/EntityRecord.java
+/workspace/src/main/java/com/eneik/registry/EntityRegistry.java
+/workspace/src/main/java/com/eneik/registry/RegistryConfiguration.java
+/workspace/src/main/java/com/eneik/registry/RegistryController.java
+/workspace/src/main/java/com/eneik/registry/RegistryErrorCode.java
+/workspace/src/main/java/com/eneik/registry/RegistryException.java
+/workspace/src/main/java/com/eneik/registry/RegistryLookupService.java
+/workspace/src/main/java/com/eneik/registry/SlotRecord.java
