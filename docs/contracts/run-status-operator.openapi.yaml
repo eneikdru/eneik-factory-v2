@@ -1,0 +1,251 @@
+openapi: 3.1.0
+info:
+  title: Operator Run-Status Contract
+  version: 1.0.0
+  description: |
+    Shared, machine-readable contract for the operator-facing run-status
+    endpoint. Backend (BARCAN-TAG-02) and frontend (BARCAN-TAG-11) build
+    against this document in parallel; it is the single source of truth for
+    the request/response shape and error cases of a run-status poll.
+
+    Design constraints:
+      - A status poll that observes no transition is cheap: it returns the
+        current snapshot plus a monotonic `version` counter, never the full
+        transition history.
+      - No field references internal worker implementation details; only
+        run-level and stage-level orchestration facts are exposed.
+      - `version` is monotonically non-decreasing per run and increments on
+        every observable state change; consumers may use it to skip
+        re-rendering when nothing changed.
+  contact:
+    name: Eneik Factory API Contract
+  license:
+    name: Proprietary
+servers:
+  - url: /
+    description: Same-origin operator surface
+paths:
+  /api/runs/{runId}/status:
+    get:
+      operationId: getRunStatus
+      summary: Get the current status snapshot of a run
+      description: |
+        Returns a cheap snapshot of the run's current status. The response
+        carries the run id, the current stage, the last completed stage, the
+        attempt counts, and a failure reason when present. The `version`
+        field is monotonic per run and lets a polling consumer detect whether
+        anything changed since its previous poll without fetching history.
+      tags:
+        - run-status
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          description: Opaque identifier of the run.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+          example: run-7f3c2a
+      responses:
+        '200':
+          description: Current status snapshot of the run.
+          headers:
+            ETag:
+              description: |
+                Opaque validator derived from `version`. A conditional request
+                with `If-None-Match` matching this value may return 304.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatusSnapshot'
+              examples:
+                running:
+                  summary: Run in progress
+                  value:
+                    runId: run-7f3c2a
+                    version: 42
+                    status: RUNNING
+                    currentStage: STAGE-03
+                    lastCompletedStage: STAGE-02
+                    attemptCounts:
+                      total: 5
+                      failed: 1
+                    failureReason: null
+                    updatedAt: '2026-11-29T22:34:31Z'
+                failed:
+                  summary: Run failed at the current stage
+                  value:
+                    runId: run-7f3c2a
+                    version: 57
+                    status: FAILED
+                    currentStage: STAGE-04
+                    lastCompletedStage: STAGE-03
+                    attemptCounts:
+                      total: 9
+                      failed: 4
+                    failureReason: 'Stage STAGE-04 exceeded its retry budget'
+                    updatedAt: '2026-11-29T22:41:07Z'
+        '304':
+          description: |
+            Not modified. Returned when the request carries an `If-None-Match`
+            header matching the current `ETag`; the body is empty and the
+            consumer keeps its cached snapshot.
+        '404':
+          description: Unknown run. No run exists for the supplied `runId`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                unknownRun:
+                  value:
+                    code: RUN_NOT_FOUND
+                    message: No run exists for the supplied run id.
+                    runId: run-7f3c2a
+        '409':
+          description: |
+            Illegal transition. The run is in a state from which the requested
+            status observation is not permitted (for example, a terminal run
+            whose status is being re-derived through a non-idempotent path).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                illegalTransition:
+                  value:
+                    code: ILLEGAL_TRANSITION
+                    message: The run cannot transition from its current state.
+                    runId: run-7f3c2a
+        '503':
+          description: |
+            Datastore unavailable. The status snapshot cannot be read because
+            the backing datastore is unreachable or unhealthy.
+          headers:
+            Retry-After:
+              description: Suggested number of seconds before retrying.
+              schema:
+                type: integer
+                minimum: 0
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                datastoreUnavailable:
+                  value:
+                    code: DATASTORE_UNAVAILABLE
+                    message: The status datastore is currently unavailable.
+                    runId: run-7f3c2a
+components:
+  schemas:
+    RunStatusSnapshot:
+      type: object
+      description: |
+        Cheap, self-contained snapshot of a run's status. Contains no
+        transition history and no internal worker implementation details.
+      additionalProperties: false
+      required:
+        - runId
+        - version
+        - status
+        - currentStage
+        - lastCompletedStage
+        - attemptCounts
+        - updatedAt
+      properties:
+        runId:
+          type: string
+          description: Opaque identifier of the run.
+          minLength: 1
+          maxLength: 128
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Monotonic version of the run's observable state. Non-decreasing
+            across polls; increments on every observable state change. A poll
+            that observes no transition returns the same version as the
+            previous poll.
+        status:
+          $ref: '#/components/schemas/RunStatus'
+        currentStage:
+          type: [string, 'null']
+          description: |
+            Identifier of the stage currently executing, or null when the run
+            has no active stage (for example, before the first stage starts or
+            after the run reaches a terminal state).
+          maxLength: 64
+        lastCompletedStage:
+          type: [string, 'null']
+          description: |
+            Identifier of the most recently completed stage, or null when no
+            stage has completed yet.
+          maxLength: 64
+        attemptCounts:
+          $ref: '#/components/schemas/AttemptCounts'
+        failureReason:
+          type: [string, 'null']
+          description: |
+            Human-readable failure reason when the run has failed; null
+            otherwise. Never contains internal worker implementation details.
+          maxLength: 1024
+        updatedAt:
+          type: string
+          format: date-time
+          description: Timestamp of the last observable state change.
+    RunStatus:
+      type: string
+      description: |
+        Lifecycle status of a run. Terminal values are `SUCCEEDED` and
+        `FAILED`; a run in a terminal status never transitions again.
+      enum:
+        - PENDING
+        - RUNNING
+        - SUCCEEDED
+        - FAILED
+    AttemptCounts:
+      type: object
+      description: Aggregate attempt counters for the run.
+      additionalProperties: false
+      required:
+        - total
+        - failed
+      properties:
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Total number of stage attempts recorded for the run.
+        failed:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Number of stage attempts that ended in failure.
+    ErrorResponse:
+      type: object
+      description: Structured error payload returned for non-2xx responses.
+      additionalProperties: false
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable error code.
+          enum:
+            - RUN_NOT_FOUND
+            - ILLEGAL_TRANSITION
+            - DATASTORE_UNAVAILABLE
+        message:
+          type: string
+          description: Human-readable error message.
+          maxLength: 1024
+        runId:
+          type: [string, 'null']
+          description: The run id the error relates to, when known.
+          maxLength: 128
