@@ -1,50 +1,50 @@
 package com.eneik.factory.weights;
 
+import java.util.Optional;
+
 /**
- * The three-tier weight hierarchy.
+ * Rigid tier designator for the three-level weight system.
  *
- * <p>Rigid designator (BARCAN-TAG-02): each constant fixes one meaning for the
- * whole system. T3 (modern entities) outranks T2 (transitional) which outranks
- * T1 (classical floor). Base weights and hard ceilings are part of the
- * contract and must not be redefined elsewhere.</p>
+ * <p>T3 (modern) has decisive priority over T2 (transitional) and T1 (classical floor).
+ * The external code is the single fixed designator used across the API boundary.
  */
 public enum Tier {
 
-    T1(1.0d, 1.5d),
-    T2(2.5d, 4.0d),
-    T3(5.0d, 8.0d);
+    T1("T1", 1.0, 1.5),
+    T2("T2", 2.5, 4.0),
+    T3("T3", 5.0, 8.0);
 
+    private final String code;
     private final double baseWeight;
-    private final double ceiling;
+    private final double ceilingWeight;
 
-    Tier(double baseWeight, double ceiling) {
+    Tier(String code, double baseWeight, double ceilingWeight) {
+        this.code = code;
         this.baseWeight = baseWeight;
-        this.ceiling = ceiling;
+        this.ceilingWeight = ceilingWeight;
+    }
+
+    public String code() {
+        return code;
     }
 
     public double baseWeight() {
         return baseWeight;
     }
 
-    public double ceiling() {
-        return ceiling;
+    public double ceilingWeight() {
+        return ceilingWeight;
     }
 
-    /**
-     * Resolves a tier from its wire name. Case-insensitive on input, but the
-     * canonical name is the enum constant name.
-     *
-     * @throws UnknownTierException when the name does not designate a tier
-     */
-    public static Tier fromWireName(String wireName) {
-        if (wireName == null || wireName.isBlank()) {
-            throw new UnknownTierException(String.valueOf(wireName));
+    public static Optional<Tier> fromCode(String code) {
+        if (code == null) {
+            return Optional.empty();
         }
         for (Tier tier : values()) {
-            if (tier.name().equalsIgnoreCase(wireName.trim())) {
-                return tier;
+            if (tier.code.equals(code)) {
+                return Optional.of(tier);
             }
         }
-        throw new UnknownTierException(wireName);
+        return Optional.empty();
     }
 }

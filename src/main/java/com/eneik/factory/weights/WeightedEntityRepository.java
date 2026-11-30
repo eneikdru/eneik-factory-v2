@@ -1,20 +1,23 @@
 package com.eneik.factory.weights;
 
-import java.util.List;
+import java.util.stream.Stream;
 
 /**
- * Read-only source of weighted entities for the operator read model.
+ * Read-only access to stored weighted entities.
  *
- * <p>Deliberately a narrow port rather than a full persistence abstraction: the
- * read model only needs to fetch the current entities of one tier. Implementations
- * are expected to push the tier filter down to the store so that the read model
- * never loads the whole registry or its history.</p>
+ * <p>Both accessors are streaming so the read model never materializes the full history
+ * (BARCAN-TAG-02: the guard must be reachable from the defect it guards).
  */
 public interface WeightedEntityRepository {
 
     /**
-     * Returns the current entities of the given tier. Never null; an empty list
-     * means the tier currently has no entities.
+     * Stream entities for a single tier. Implementations must not load rows outside the tier.
      */
-    List<WeightedEntity> findByTier(Tier tier);
+    Stream<WeightedEntity> streamByTier(Tier tier);
+
+    /**
+     * Stream all entities across tiers. Implementations must page/stream rather than
+     * loading the entire history into memory at once.
+     */
+    Stream<WeightedEntity> streamAll();
 }
