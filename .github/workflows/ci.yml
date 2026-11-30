@@ -23,3 +23,21 @@ jobs:
 
       - name: Run Maven tests
         run: mvn clean test
+
+  entity-leak-guard:
+    name: Blind Entity Leak Guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Guard self-test (falsification)
+        run: python3 -m unittest discover -s scripts -p 'test_entity_leak_guard.py' -v
+
+      - name: Scan repository for blocked hashes
+        run: python3 scripts/entity_leak_guard.py --root .
