@@ -41,6 +41,17 @@ guard fails loudly with exit code 2 rather than silently passing.
 
 ## Verification
 
+The guard is covered by a two-layer test pyramid:
+
 ```bash
-python -m pytest tools/test_entity_leak_guard.py -q
+# Unit layer: pure hashing, registry loading, matching, exit-code mapping.
+python3 -m pytest scripts/test_entity_leak_guard.py -q
+
+# Integration / end-to-end layer: the guard is run as a real subprocess
+# against a temporary repository containing a seeded leak.
+mvn -q -Dtest=EntityLeakGuardTest,CodedEntityRegistryTest test
 ```
+
+The end-to-end test asserts that a seeded leak aborts the run with exit code
+1, that the operator sees the offending file and line, and that the blocked
+value itself is never printed to stdout or stderr.
