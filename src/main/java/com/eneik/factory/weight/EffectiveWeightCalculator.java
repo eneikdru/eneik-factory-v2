@@ -1,50 +1,55 @@
 package com.eneik.factory.weight;
 
+import java.util.Objects;
+
 /**
- * The single canonical calculator for effective weight.
+ * Resolves the effective weight of an entity as
+ * {@code min(max_weight, base_weight * runtime_multiplier)}.
  *
- * <p>Contract:
- * <ul>
- *   <li>effective = min(tier.baseWeight * multiplier, tier.ceiling)</li>
- *   <li>a tier can never exceed its ceiling through any code path</li>
- *   <li>a negative or missing multiplier raises a typed validation error</li>
- *   <li>the same inputs always produce a bit-identical result</li>
- * </ul>
- *
- * <p>This class is stateless and therefore safe to share.
+ * <p>Rigid designation (BARCAN-TAG-02): the formula and the tier ceilings are
+ * fixed here and nowhere else. Every ranking consumer receives the same
+ * defensible number from this single resolver.</p>
  */
 public final class EffectiveWeightCalculator {
 
     /**
-     * Computes the effective weight for a tier and a multiplier.
+     * Computes the effective weight for the given tier and runtime multiplier.
      *
-     * @param tier       the tier whose base weight and ceiling apply; must not be null
-     * @param multiplier the positive multiplier; must not be null and must be &gt;= 0
-     * @return the clamped effective weight, never above {@code tier.ceiling()}
-     * @throws WeightValidationException if the tier is null, the multiplier is null,
-     *                                   or the multiplier is negative
+     * @param tier              the weight tier (T1/T2/T3) supplying base and cap
+     * @param runtimeMultiplier the runtime multiplier; must be finite and non-negative
+     * @return the resolved effective weight, including which term decided it
+     * @throws WeightValidationException if the multiplier is non-numeric, negative,
+     *                                   NaN or infinite
      */
-    public double compute(Tier tier, Double multiplier) {
-        if (tier == null) {
-            throw new WeightValidationException("tier", "tier must not be null");
-        }
-        if (multiplier == null) {
-            throw new WeightValidationException("multiplier", "multiplier must not be null");
-        }
-        if (multiplier.isNaN() || multiplier.isInfinite()) {
-            throw new WeightValidationException("multiplier", "multiplier must be a finite number");
-        }
-        if (multiplier < 0.0d) {
-            throw new WeightValidationException("multiplier", "multiplier must not be negative");
-        }
+    public EffectiveWeight resolve(Tier tier, double runtimeMultiplier) {
+        Objects.requireNonNull(tier, "tier must not be null");
+        validateMultiplier(runtimeMultiplier);
 
-        double raw = tier.baseWeight() * multiplier;
-        double ceiling = tier.ceiling();
+        double base = tier.baseWeight();
+        double cap = tier.maxWeight();
+        double product = base * runtimeMultiplier;
 
-        // A single clamp point: no caller can bypass the ceiling.
-        if (raw > ceiling) {
-            return ceiling;
+        if (product > cap) {
+            return new EffectiveWeight(cap, EffectiveWeight.DecidingTerm.CAP);
         }
-        return raw;
+        return new EffectiveWeight(product, EffectiveWeight.DecidingTerm.PRODUCT);
+    }
+
+    private static void validateMultiplier(double runtimeMultiplier) {
+        if (Double.isNaN(runtimeMultiplier)) {
+            throw new WeightValidationException(
+                    WeightValidationException.Code.MULTIPLIER_NOT_A_NUMBER,
+                    "runtime_multiplier must be a number, got NaN");
+        }
+        if (Double.isInfinite(runtimeMultiplier)) {
+            throw new WeightValidationException(
+                    WeightValidationException.Code.MULTIPLIER_NOT_FINITE,
+                    "runtime_multiplier must be finite, got " + runtimeMultiplier);
+        }
+        if (runtimeMultiplier < 0.0d) {
+            throw new WeightValidationException(
+                    WeightValidationException.Code.MULTIPLIER_NEGATIVE,
+                    "runtime_multiplier must be non-negative, got " + runtimeMultiplier);
+        }
     }
 }
