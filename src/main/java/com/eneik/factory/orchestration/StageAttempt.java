@@ -1,42 +1,44 @@
 package com.eneik.factory.orchestration;
 
+import java.time.Instant;
 import java.util.Objects;
 
 /**
- * Immutable record of one attempt at executing a stage.
- *
- * <p>Attempt numbers are 1-based and strictly increasing per stage.</p>
+ * One recorded try of a stage execution. Every try is recorded, including the successful one.
  */
 public final class StageAttempt {
 
+    private final String id;
     private final int attemptNumber;
-    private final boolean succeeded;
-    private final String failureReason;
+    private final AttemptOutcome outcome;
+    private final String detail;
+    private final Instant recordedAt;
 
-    private StageAttempt(int attemptNumber, boolean succeeded, String failureReason) {
+    public StageAttempt(String id, int attemptNumber, AttemptOutcome outcome, String detail, Instant recordedAt) {
+        this.id = Objects.requireNonNull(id, "id");
         this.attemptNumber = attemptNumber;
-        this.succeeded = succeeded;
-        this.failureReason = failureReason;
+        this.outcome = Objects.requireNonNull(outcome, "outcome");
+        this.detail = detail;
+        this.recordedAt = Objects.requireNonNull(recordedAt, "recordedAt");
     }
 
-    public static StageAttempt success(int attemptNumber) {
-        return new StageAttempt(attemptNumber, true, null);
-    }
-
-    public static StageAttempt failure(int attemptNumber, String failureReason) {
-        Objects.requireNonNull(failureReason, "failureReason");
-        return new StageAttempt(attemptNumber, false, failureReason);
+    public String getId() {
+        return id;
     }
 
     public int getAttemptNumber() {
         return attemptNumber;
     }
 
-    public boolean isSucceeded() {
-        return succeeded;
+    public AttemptOutcome getOutcome() {
+        return outcome;
     }
 
-    public String getFailureReason() {
-        return failureReason;
+    public String getDetail() {
+        return detail;
+    }
+
+    public Instant getRecordedAt() {
+        return recordedAt;
     }
 }
