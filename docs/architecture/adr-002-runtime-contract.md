@@ -1,33 +1,42 @@
-# ADR-002 - Runtime contract
+# ADR-002: Orchestration Runtime Contract
 
-Generated deterministically at project bootstrap. This file is the single source of truth
-for which services this product runs against. `docker-compose.yml`, the build manifest and
-the application configuration are CONSEQUENCES of what is declared here - never independent
-decisions taken in one artifact.
+## Status
+Accepted (initial slice).
 
-## Declared services
+## Context
+The orchestration engine must execute stages, retry them within a bounded budget, and
+select the next candidate work item deterministically. Runs must either complete or fail
+with a diagnosable reason, and must never hang.
 
-```yaml
-datastore: UNDECLARED
-```
+## Decision
 
-`UNDECLARED` is not a placeholder to be ignored. It is the open question, written down so
-that it is an actual object: readable, refutable, and owned. Its owner is ARCHITECTURE
-(BARCAN-TAG-01, stage 20), which decides the datastore from the client's brief and replaces
-this line with the engine and version - for example `postgresql:15`, `mysql:8`, or `none`
-for a product that genuinely stores nothing.
+### 1. State machine is the only transition authority
+`RunStatus` and `StageStatus` transitions are declared in exactly one place
+(`OrchestrationStateMachine`). Any transition not declared there is rejected with
+`IllegalTransitionException` **before** any persistence call is made. No state is written
+for a rejected transition.
 
-The bootstrap does not choose. A datastore is a contingent fact about ONE brief; the
-scaffold may only contain what is true of every product this factory could build.
+### 2. Bounded retries, recorded per attempt
+Each stage execution owns an ordered list of `StageAttempt` records. An attempt is
+recorded for every try, including the successful one. A stage succeeds when an attempt
+succeeds within `maxAttempts`. When the budget is exhausted the run fails with a reason
+naming the stage and the attempt count.
 
-## Consequences of the declaration
+### 3. Atomic status writes
+Status changes are applied with a conditional update
+(`UPDATE ... WHERE id = ? AND status = ?`). A read-then-save is forbidden: it leaves a
+window in which a concurrent request can change the row, resurrecting finished work.
 
-Once the line above names an engine, all four of these must follow from it, and a check in
-the factory reports it when they do not:
+### 4. One weighting formula
+Candidate ordering uses the single shared `effective_weight` function
+(`EffectiveWeight`). T3 base 5.0 / ceiling 8.0, T2 base 2.5 / ceiling 4.0,
+T1 base 1.0 / hard ceiling 1.5. No second weighting formula may exist in the codebase.
 
-1. `docker-compose.yml` provides that engine.
-2. The build manifest declares that engine's driver.
-3. The application configuration points at that engine.
-4. **The test suite runs against that engine.** This one is not optional and is the reason
-   the other three were not enough: a migration written against one engine and verified
-   against it will pass every gate the factory has and still be meaningless in delivery.
+### 5. Determinism
+Clock and retry policy are injected. Tests supply a fixed clock so attempt timestamps
+and ordering assertions are reproducible.
+
+## Consequences
+- Illegal transitions are cheap and side-effect free.
+- Retry history is fully reconstructable from persisted attempts.
+- Weight tuning happens in one file, so ranking cannot drift between call sites.
