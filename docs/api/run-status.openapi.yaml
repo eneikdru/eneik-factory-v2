@@ -1,0 +1,226 @@
+openapi: 3.0.3
+info:
+  title: Run Status Operator Contract
+  version: 1.0.0
+  description: |
+    Shared, machine-readable contract for the operator-facing run-status surface.
+
+    This contract is the single source of truth that backend (BARCAN-TAG-02) and
+    operator UI (BARCAN-TAG-11) build against in parallel. It is grounded in the
+    existing orchestration domain model (OrchestrationRun, RunStatus,
+    StageExecution, StageAttempt) and exposes only operator-relevant fields.
+
+    Deliberately excluded from this contract:
+      - internal worker implementation details (pool names, worker ids, thread
+        names, retry internals, scheduler internals)
+      - full transition history (see the dedicated history endpoint instead)
+
+    Versioning: this document is versioned as a whole. Any breaking change to
+    request or response shape requires a new major version and a coordinated
+    revision by both consumer roles.
+  contact:
+    name: Eneik Factory API Contract
+  license:
+    name: Proprietary
+servers:
+  - url: /
+    description: Same-origin operator surface
+paths:
+  /api/runs/{runId}/status:
+    get:
+      operationId: getRunStatus
+      summary: Get the current status of a single orchestration run.
+      description: |
+        Returns a cheap, poll-friendly snapshot of the run's current status.
+
+        When no transition has occurred since the caller's last poll, the
+        response is still cheap: it carries the same monotonic `version` value
+        and does NOT include full transition history. Consumers that need
+        history must call the dedicated history endpoint.
+
+        The `version` field is monotonically increasing per run and changes
+        exactly when the run's observable status changes. Consumers may use it
+        to detect staleness without diffing the whole payload.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          description: Stable identifier of the orchestration run.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Current run status snapshot.
+          headers:
+            Cache-Control:
+              description: |
+                Poll responses are not cacheable by intermediaries; consumers
+                poll directly.
+              schema:
+                type: string
+                example: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatusSnapshot'
+              examples:
+                inProgress:
+                  summary: Run currently executing a stage
+                  value:
+                    runId: 3f1c2a9e-8b7d-4c1e-9a2f-1d2e3f4a5b6c
+                    version: 7
+                    state: RUNNING
+                    currentStage: BUILD
+                    lastCompletedStage: PLAN
+                    attemptCounts:
+                      PLAN: 1
+                      BUILD: 2
+                    failureReason: null
+                    updatedAt: '2026-11-29T22:34:31Z'
+                failed:
+                  summary: Run failed during a stage
+                  value:
+                    runId: 3f1c2a9e-8b7d-4c1e-9a2f-1d2e3f4a5b6c
+                    version: 9
+                    state: FAILED
+                    currentStage: BUILD
+                    lastCompletedStage: PLAN
+                    attemptCounts:
+                      PLAN: 1
+                      BUILD: 3
+                    failureReason: 'Stage BUILD exhausted retry budget'
+                    updatedAt: '2026-11-29T22:41:02Z'
+        '404':
+          description: |
+            Unknown run. The requested `runId` does not correspond to any run
+            known to this service.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                unknownRun:
+                  value:
+                    code: RUN_NOT_FOUND
+                    message: 'No run with the given id'
+        '409':
+          description: |
+            Illegal transition. The run exists but its current state cannot be
+            observed through this endpoint (for example, a transition is being
+            applied and the run is in an inconsistent intermediate state that
+            the caller must retry).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                illegalTransition:
+                  value:
+                    code: ILLEGAL_TRANSITION
+                    message: 'Run is not in a state that can be reported'
+        '503':
+          description: |
+            Unavailable datastore. The run store backing this endpoint cannot be
+            reached; the caller should retry with backoff.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                datastoreUnavailable:
+                  value:
+                    code: DATASTORE_UNAVAILABLE
+                    message: 'Run store is temporarily unavailable'
+components:
+  schemas:
+    RunStatusSnapshot:
+      type: object
+      description: |
+        Cheap, poll-friendly snapshot of a single run's status.
+
+        Contains no internal worker implementation details. All fields are
+        operator-facing.
+      required:
+        - runId
+        - version
+        - state
+        - attemptCounts
+        - updatedAt
+      additionalProperties: false
+      properties:
+        runId:
+          type: string
+          format: uuid
+          description: Stable identifier of the run.
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Monotonically increasing per-run version. Increments exactly when
+            the observable status changes. Consumers use this to detect
+            staleness without diffing the payload.
+        state:
+          $ref: '#/components/schemas/RunState'
+        currentStage:
+          type: string
+          nullable: true
+          description: |
+            Name of the stage currently being executed, or null when the run
+            is not executing a stage (for example, terminal states).
+        lastCompletedStage:
+          type: string
+          nullable: true
+          description: |
+            Name of the most recently completed stage, or null when no stage
+            has completed yet.
+        attemptCounts:
+          type: object
+          description: |
+            Number of attempts made per stage, keyed by stage name. Only stages
+            that have been attempted at least once appear here.
+          additionalProperties:
+            type: integer
+            format: int32
+            minimum: 1
+        failureReason:
+          type: string
+          nullable: true
+          description: |
+            Human-readable failure reason. Present (non-null) only when the run
+            has failed. Never contains internal worker implementation details.
+        updatedAt:
+          type: string
+          format: date-time
+          description: Timestamp of the last observable status change.
+    RunState:
+      type: string
+      description: |
+        Operator-visible lifecycle state of a run. Mirrors the existing
+        RunStatus domain enum.
+      enum:
+        - PENDING
+        - RUNNING
+        - SUCCEEDED
+        - FAILED
+        - CANCELLED
+    ErrorResponse:
+      type: object
+      description: Standard error envelope for this contract.
+      required:
+        - code
+        - message
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable error code.
+          enum:
+            - RUN_NOT_FOUND
+            - ILLEGAL_TRANSITION
+            - DATASTORE_UNAVAILABLE
+        message:
+          type: string
+          description: Human-readable error message. Never contains internal
+            worker implementation details.
