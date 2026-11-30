@@ -1,0 +1,7 @@
+{
+  "entities": [
+    { "code": "ENT-042", "slot": "SLOT-001", "metadata": { "tier": "T2", "kind": "component" } },
+    { "code": "ENT-043", "slot": "SLOT-001", "metadata": { "tier": "T1", "kind": "component" } },
+    { "code": "ENT-044", "slot": "SLOT-002", "metadata": { "tier": "T3", "kind": "service" } }
+  ]
+}
