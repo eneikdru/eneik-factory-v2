@@ -1,26 +1,21 @@
 package com.eneik.factory.retrieval;
 
+import java.math.BigDecimal;
+import java.util.Objects;
+
 /**
- * One stored retrieval selection: a slot id, its effective weight, whether it
- * was selected, and (for failed slots) the failure reason.
+ * One persisted retrieval decision: which slot was selected, with what effective
+ * weight, and which tie-break rule resolved the ordering.
  */
 public record RetrievalSelection(
         String slotId,
-        double effectiveWeight,
-        boolean selected,
-        String failureReason) {
+        String entityId,
+        BigDecimal effectiveWeight,
+        String tieBreak) {
 
     public RetrievalSelection {
-        if (slotId == null || slotId.isBlank()) {
-            throw new IllegalArgumentException("slotId must not be blank");
-        }
-    }
-
-    public static RetrievalSelection selected(String slotId, double effectiveWeight) {
-        return new RetrievalSelection(slotId, effectiveWeight, true, null);
-    }
-
-    public static RetrievalSelection failed(String slotId, String failureReason) {
-        return new RetrievalSelection(slotId, 0.0d, false, failureReason);
+        Objects.requireNonNull(slotId, "slotId");
+        Objects.requireNonNull(effectiveWeight, "effectiveWeight");
+        Objects.requireNonNull(tieBreak, "tieBreak");
     }
 }
