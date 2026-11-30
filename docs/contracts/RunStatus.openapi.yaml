@@ -1,0 +1,245 @@
+openapi: 3.0.3
+info:
+  title: Run Status Contract
+  version: 1.0.0
+  description: |
+    Shared run-status contract for operator surfaces.
+
+    This document is the single source of truth for the run-status endpoint
+    consumed by operator UI and produced by the backend. It is intentionally
+    implementation-agnostic: no field references internal worker
+    implementation details (no worker ids, no pool names, no internal queue
+    identifiers).
+
+    Consumers must treat this contract as binding. Any change requires a
+    version bump and coordinated review by both backend and frontend owners.
+  contact:
+    name: API Contract Owner
+servers:
+  - url: /
+    description: Same-origin deployment
+paths:
+  /api/runs/{runId}/status:
+    get:
+      operationId: getRunStatus
+      summary: Get the current status of a run
+      description: |
+        Returns the current status snapshot for a single run.
+
+        The response is cheap: it carries a monotonic `version` counter that
+        increments on every state transition, and it does NOT carry full
+        transition history. Consumers that poll this endpoint should compare
+        `version` values to detect change and avoid re-rendering unchanged
+        state.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          description: Opaque identifier of the run.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      responses:
+        '200':
+          description: Current run status snapshot.
+          headers:
+            Cache-Control:
+              description: |
+                Polling responses must not be cached by intermediaries.
+              schema:
+                type: string
+                example: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatus'
+              examples:
+                inProgress:
+                  summary: Run currently executing a stage
+                  value:
+                    runId: run_01HXYZ
+                    version: 7
+                    state: RUNNING
+                    currentStage: BUILD
+                    lastCompletedStage: PLAN
+                    attempts:
+                      currentStageAttempts: 1
+                      totalAttempts: 3
+                    failureReason: null
+                    updatedAt: '2026-11-29T22:34:31Z'
+                failed:
+                  summary: Run failed with a reason
+                  value:
+                    runId: run_01HXYZ
+                    version: 12
+                    state: FAILED
+                    currentStage: TEST
+                    lastCompletedStage: BUILD
+                    attempts:
+                      currentStageAttempts: 2
+                      totalAttempts: 5
+                    failureReason:
+                      code: STAGE_EXECUTION_FAILED
+                      message: Test stage exceeded its retry budget.
+                    updatedAt: '2026-11-29T22:40:02Z'
+        '404':
+          description: Unknown run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                unknownRun:
+                  value:
+                    error:
+                      code: RUN_NOT_FOUND
+                      message: No run exists with the supplied identifier.
+        '409':
+          description: |
+            Illegal transition. Returned when the requested operation is not
+            permitted from the run's current state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                illegalTransition:
+                  value:
+                    error:
+                      code: ILLEGAL_TRANSITION
+                      message: The run cannot transition from its current state.
+        '503':
+          description: Datastore unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                datastoreUnavailable:
+                  value:
+                    error:
+                      code: DATASTORE_UNAVAILABLE
+                      message: The run status store is temporarily unavailable.
+components:
+  schemas:
+    RunStatus:
+      type: object
+      description: |
+        Operator-facing snapshot of a run's status. Contains no internal
+        worker implementation details.
+      required:
+        - runId
+        - version
+        - state
+        - currentStage
+        - lastCompletedStage
+        - attempts
+        - updatedAt
+      additionalProperties: false
+      properties:
+        runId:
+          type: string
+          description: Opaque run identifier.
+          minLength: 1
+          maxLength: 128
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Monotonic version counter. Increments on every state transition.
+            Consumers use this to detect change without fetching history.
+        state:
+          $ref: '#/components/schemas/RunState'
+        currentStage:
+          type: string
+          nullable: true
+          description: |
+            The stage currently being executed, or null when the run is not
+            executing a stage (for example, terminal states).
+          maxLength: 64
+        lastCompletedStage:
+          type: string
+          nullable: true
+          description: |
+            The most recently completed stage, or null when no stage has
+            completed yet.
+          maxLength: 64
+        attempts:
+          $ref: '#/components/schemas/AttemptCounts'
+        failureReason:
+          allOf:
+            - $ref: '#/components/schemas/FailureReason'
+          nullable: true
+          description: |
+            Present only when the run has failed; null otherwise.
+        updatedAt:
+          type: string
+          format: date-time
+          description: Timestamp of the last status change (UTC, RFC 3339).
+    RunState:
+      type: string
+      description: Coarse lifecycle state of a run.
+      enum:
+        - PENDING
+        - RUNNING
+        - SUCCEEDED
+        - FAILED
+        - CANCELLED
+    AttemptCounts:
+      type: object
+      description: Attempt counters for the run.
+      required:
+        - currentStageAttempts
+        - totalAttempts
+      additionalProperties: false
+      properties:
+        currentStageAttempts:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Number of attempts made for the current stage.
+        totalAttempts:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Total number of attempts across all stages.
+    FailureReason:
+      type: object
+      description: Structured reason for a run failure.
+      required:
+        - code
+        - message
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable failure code.
+          maxLength: 64
+        message:
+          type: string
+          description: Human-readable failure message.
+          maxLength: 1024
+    ErrorResponse:
+      type: object
+      description: Standard error envelope.
+      required:
+        - error
+      additionalProperties: false
+      properties:
+        error:
+          type: object
+          required:
+            - code
+            - message
+          additionalProperties: false
+          properties:
+            code:
+              type: string
+              description: Stable machine-readable error code.
+              maxLength: 64
+            message:
+              type: string
+              description: Human-readable error message.
+              maxLength: 1024
