@@ -1,0 +1,3 @@
+# Nested ignore for test fixtures only. Never touch the root .gitignore.
+leak-guard-fixtures/
+*.trace.zip
