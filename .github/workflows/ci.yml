@@ -1,25 +1,85 @@
 name: CI
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
   push:
-    branches:
-      - main
+    branches: ["**"]
+  pull_request:
+    branches: ["**"]
+
+env:
+  # Set to "false" to temporarily disable the anonymisation gate.
+  # When disabled, the pipeline emits an explicit warning that
+  # anonymisation is UNENFORCED and the run is marked as such.
+  ENTITY_LEAK_GUARD_ENABLED: "true"
 
 jobs:
-  backend-verification:
-    name: Backend Verification
+  entity-leak-guard:
+    name: Entity Leak Guard (blocking)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up JDK 21
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run entity leak guard
+        id: leak_guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${ENTITY_LEAK_GUARD_ENABLED:-true}" != "true" ]; then
+            echo "::warning title=Anonymisation UNENFORCED::ENTITY_LEAK_GUARD_ENABLED is not 'true'. The entity leak guard stage was skipped; anonymisation is NOT enforced for this run."
+            echo "leak_guard_status=disabled" >> "$GITHUB_OUTPUT"
+            echo "scanned_artifacts=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ ! -f scripts/entity_leak_guard.py ]; then
+            echo "::error title=Entity Leak Guard missing::scripts/entity_leak_guard.py not found; anonymisation cannot be enforced."
+            exit 1
+          fi
+          set +e
+          python3 scripts/entity_leak_guard.py --root . --report leak-guard-report.json
+          guard_exit=$?
+          set -e
+          scanned=0
+          if [ -f leak-guard-report.json ]; then
+            scanned=$(python3 -c "import json,sys; d=json.load(open('leak-guard-report.json')); print(d.get('scanned_artifacts', d.get('scanned', 0)))" 2>/dev/null || echo 0)
+          fi
+          echo "leak_guard_status=executed" >> "$GITHUB_OUTPUT"
+          echo "scanned_artifacts=${scanned}" >> "$GITHUB_OUTPUT"
+          echo "Entity leak guard scanned ${scanned} artifact(s); exit code ${guard_exit}."
+          if [ "$guard_exit" -ne 0 ]; then
+            echo "::error title=Entity Leak Guard failed::Blocked token detected. Anonymisation gate failed; no pull request may be created from this run."
+            exit "$guard_exit"
+          fi
+
+      - name: Record guard result in run log
+        if: always()
+        shell: bash
+        run: |
+          status="${{ steps.leak_guard.outputs.leak_guard_status }}"
+          scanned="${{ steps.leak_guard.outputs.scanned_artifacts }}"
+          echo "=== Entity Leak Guard run log ==="
+          echo "status: ${status:-unknown}"
+          echo "scanned_artifacts: ${scanned:-0}"
+          if [ "${status:-unknown}" = "disabled" ]; then
+            echo "WARNING: anonymisation is UNENFORCED for this run."
+          fi
+
+  build:
+    name: Build and test
+    runs-on: ubuntu-latest
+    needs: entity-leak-guard
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '21'
 
-      - name: Run Maven tests
-        run: mvn clean test
+      - name: Build and test
+        run: mvn -B verify
