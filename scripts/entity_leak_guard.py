@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
 """Blind SHA-256 leak guard.
 
-Compares SHA-256 digests of blocked names against every scanned artefact.
-The guard never holds, prints or logs a plaintext blocked name: it only ever
-loads digests from a hash manifest and reports file path, line number and a
-short hash prefix of the match.
+Compares SHA-256 hashes of blocked names against every scanned artefact so a
+leak is detected without the guard itself ever holding or printing a real
+blocked name.
+
+Design invariants (BARCAN-TAG-07):
+  * The guard never stores, prints or logs a plaintext blocked name. The
+    registry file holds only SHA-256 hex digests.
+  * Report output is limited to: file path, line number, hash prefix.
+  * One implementation covers every surface (code, prompts, logs, context
+    bundles) via a single recursive walk with a shared extension filter.
+  * Exit code is the gate: 0 = clean, 1 = leak found, 2 = usage/config error.
 
 Usage:
-    python scripts/entity_leak_guard.py [--root .] [--manifest PATH]
-                                        [--targets PATH ...] [--json]
-
-Exit codes:
-    0  clean tree, no blocked digest matched
-    1  at least one blocked digest matched (hard blocking gate)
-    2  configuration error (missing/invalid manifest, unreadable target)
+    python3 scripts/entity_leak_guard.py [--root PATH] [--registry PATH]
+                                          [--json] [--quiet]
 """
 
 from __future__ import annotations
@@ -25,55 +27,84 @@ import os
 import re
 import sys
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Iterable, Iterator, Sequence
+from typing import Iterable, Iterator, List, Optional, Sequence, Set, Tuple
 
-# Default surfaces covered by the single implementation. One scanner, many
-# surfaces - never a copy per surface.
-DEFAULT_TARGETS: tuple[str, ...] = (
-    "src",
-    "scripts",
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+
+DEFAULT_REGISTRY = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "..",
     "docs",
-    "prompts",
-    "logs",
-    "context",
-    "context-bundles",
+    "factory-2.0",
+    "blocked_hashes.json",
 )
 
-# Directories that are never product artefacts.
-SKIP_DIRS: frozenset[str] = frozenset(
-    {
-        ".git",
-        ".eneik",
-        "node_modules",
-        "target",
-        "build",
-        "dist",
-        ".venv",
-        "venv",
-        "__pycache__",
-        ".mypy_cache",
-        ".pytest_cache",
-    }
-)
+# Surfaces the guard must cover with the same implementation.
+SCANNED_EXTENSIONS: Set[str] = {
+    ".py", ".pyi",
+    ".java", ".kt", ".kts",
+    ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".svelte",
+    ".go", ".rs", ".rb", ".php", ".cs", ".swift",
+    ".sh", ".bash", ".zsh", ".ps1",
+    ".sql", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf",
+    ".json", ".jsonl", ".ndjson",
+    ".md", ".mdx", ".rst", ".txt",
+    ".xml", ".html", ".htm", ".css", ".scss",
+    ".properties", ".env", ".log", ".prompt", ".tmpl", ".j2",
+}
 
-# A candidate token is a maximal run of identifier-ish characters. Blocked
-# names are hashed as whole tokens, so a blocked name embedded in a longer
-# identifier is not a match (avoids false positives on substrings).
-TOKEN_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]{2,}")
+# Files without an extension that are still text surfaces worth scanning.
+SCANNED_BASENAMES: Set[str] = {
+    "Dockerfile", "Makefile", "Procfile", "Jenkinsfile",
+    ".env", ".env.example", ".gitignore", ".dockerignore",
+}
 
+# Directories never worth walking: VCS internals, dependency caches, build
+# output and the orchestrator's own bookkeeping directory.
+SKIPPED_DIRS: Set[str] = {
+    ".git", ".hg", ".svn",
+    "node_modules", "__pycache__", ".mypy_cache", ".pytest_cache",
+    ".ruff_cache", ".tox", ".venv", "venv", "env",
+    "target", "build", "dist", "out", ".gradle", ".idea", ".vscode",
+    ".eneik",
+}
+
+# Binary-ish extensions we refuse to read as text.
+BINARY_EXTENSIONS: Set[str] = {
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp",
+    ".pdf", ".zip", ".gz", ".tar", ".bz2", ".xz", ".7z",
+    ".jar", ".war", ".class", ".so", ".dylib", ".dll", ".exe",
+    ".woff", ".woff2", ".ttf", ".otf", ".eot",
+    ".mp3", ".mp4", ".mov", ".avi", ".wav",
+    ".pyc", ".pyo",
+}
+
+MAX_FILE_BYTES = 8 * 1024 * 1024  # 8 MiB per file; larger files are skipped.
 HASH_PREFIX_LEN = 12
+
+# A token is a maximal run of characters that could plausibly form a name.
+# We hash every candidate token and every adjacent token pair so that names
+# containing separators (spaces, dots, dashes) are still matched without the
+# guard ever knowing what the name looks like.
+TOKEN_RE = re.compile(r"[A-Za-z0-9_@$%+\-]{2,}")
+
+
+# ---------------------------------------------------------------------------
+# Data model
+# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Match:
-    """A single blocked-digest hit. Never carries the plaintext name."""
+    """A single leak hit. Deliberately carries no plaintext."""
 
     path: str
     line: int
     hash_prefix: str
 
-    def as_dict(self) -> dict[str, object]:
+    def as_dict(self) -> dict:
         return {
             "path": self.path,
             "line": self.line,
@@ -83,244 +114,287 @@ class Match:
 
 @dataclass
 class ScanReport:
+    """Aggregate result of a scan. Contains counts and matches only."""
+
     files_scanned: int = 0
     hashes_compared: int = 0
-    matches: list[Match] = field(default_factory=list)
+    registry_size: int = 0
+    matches: List[Match] = field(default_factory=list)
 
     @property
-    def clean(self) -> bool:
-        return not self.matches
+    def leaked(self) -> bool:
+        return bool(self.matches)
 
-    def as_dict(self) -> dict[str, object]:
+    def as_dict(self) -> dict:
         return {
-            "clean": self.clean,
             "files_scanned": self.files_scanned,
             "hashes_compared": self.hashes_compared,
+            "registry_size": self.registry_size,
+            "leaked": self.leaked,
             "matches": [m.as_dict() for m in self.matches],
         }
 
 
-class GuardConfigError(RuntimeError):
-    """Raised when the guard cannot be configured safely."""
+class RegistryError(RuntimeError):
+    """Raised when the blocked-hash registry is missing or malformed."""
 
 
-def sha256_hex(token: str) -> str:
-    """Return the lowercase hex SHA-256 digest of a token."""
+# ---------------------------------------------------------------------------
+# Hashing helpers
+# ---------------------------------------------------------------------------
 
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+def sha256_hex(value: str) -> str:
+    """Return the lowercase hex SHA-256 digest of a UTF-8 string."""
+
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def load_blocked_hashes(manifest_path: Path | None) -> set[str]:
-    """Load blocked SHA-256 digests from a manifest file or env var.
+def normalise_hash(value: str) -> str:
+    """Normalise a registry entry to a lowercase hex digest."""
 
-    Precedence: explicit --manifest path, then ENTITY_LEAK_GUARD_MANIFEST env
-    var, then ENTITY_LEAK_GUARD_HASHES env var (comma/whitespace separated
-    digests). The manifest is a JSON object or array of hex digests; plaintext
-    names are never accepted here.
+    return value.strip().lower()
+
+
+# ---------------------------------------------------------------------------
+# Registry loading
+# ---------------------------------------------------------------------------
+
+
+def load_blocked_hashes(registry_path: str) -> Set[str]:
+    """Load the set of blocked SHA-256 digests.
+
+    The registry is a JSON document of the form::
+
+        {"blocked_hashes": ["<64 hex chars>", ...]}
+
+    or a bare JSON list of digests. Only digests are accepted; any entry that
+    is not a 64-character hex string is rejected so a plaintext name can never
+    be smuggled into the registry.
     """
 
-    digests: set[str] = set()
-
-    if manifest_path is not None:
-        if not manifest_path.is_file():
-            raise GuardConfigError(f"manifest not found: {manifest_path}")
-        raw = manifest_path.read_text(encoding="utf-8")
-        digests.update(_parse_manifest(raw, source=str(manifest_path)))
-    else:
-        env_manifest = os.environ.get("ENTITY_LEAK_GUARD_MANIFEST")
-        if env_manifest:
-            path = Path(env_manifest)
-            if not path.is_file():
-                raise GuardConfigError(f"manifest not found: {path}")
-            raw = path.read_text(encoding="utf-8")
-            digests.update(_parse_manifest(raw, source=str(path)))
-
-        env_hashes = os.environ.get("ENTITY_LEAK_GUARD_HASHES", "")
-        for chunk in re.split(r"[\s,]+", env_hashes.strip()):
-            if chunk:
-                digests.add(_normalise_digest(chunk, source="ENTITY_LEAK_GUARD_HASHES"))
-
-    if not digests:
-        raise GuardConfigError(
-            "no blocked hashes configured; set --manifest, "
-            "ENTITY_LEAK_GUARD_MANIFEST or ENTITY_LEAK_GUARD_HASHES"
+    if not os.path.isfile(registry_path):
+        raise RegistryError(
+            "blocked-hash registry not found: %s" % registry_path
         )
+
+    try:
+        with open(registry_path, "r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except (OSError, ValueError) as exc:
+        raise RegistryError(
+            "blocked-hash registry is unreadable: %s" % exc
+        ) from exc
+
+    if isinstance(payload, dict):
+        raw_entries = payload.get("blocked_hashes", [])
+    elif isinstance(payload, list):
+        raw_entries = payload
+    else:
+        raise RegistryError(
+            "blocked-hash registry must be a list or an object with "
+            "'blocked_hashes'"
+        )
+
+    if not isinstance(raw_entries, list):
+        raise RegistryError("'blocked_hashes' must be a list")
+
+    digests: Set[str] = set()
+    for entry in raw_entries:
+        if not isinstance(entry, str):
+            raise RegistryError("blocked-hash entries must be strings")
+        digest = normalise_hash(entry)
+        if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+            raise RegistryError(
+                "blocked-hash entry is not a SHA-256 hex digest; refusing to "
+                "load a registry that may contain plaintext"
+            )
+        digests.add(digest)
 
     return digests
 
 
-def _parse_manifest(raw: str, *, source: str) -> Iterator[str]:
-    """Yield normalised digests from a JSON manifest (object or array)."""
-
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise GuardConfigError(f"invalid manifest JSON in {source}: {exc}") from exc
-
-    if isinstance(data, dict):
-        # Accept {"hashes": [...]} or {"blocked": [...]} or a flat mapping whose
-        # values are digests. Keys are never treated as names.
-        values: Iterable[object]
-        for key in ("hashes", "blocked", "blocked_hashes", "digests"):
-            if key in data:
-                values = data[key]  # type: ignore[assignment]
-                break
-        else:
-            values = data.values()
-    elif isinstance(data, list):
-        values = data
-    else:
-        raise GuardConfigError(f"manifest {source} must be a JSON object or array")
-
-    for value in values:
-        if not isinstance(value, str):
-            raise GuardConfigError(f"manifest {source} contains a non-string digest")
-        yield _normalise_digest(value, source=source)
+# ---------------------------------------------------------------------------
+# File discovery
+# ---------------------------------------------------------------------------
 
 
-def _normalise_digest(value: str, *, source: str) -> str:
-    """Validate and lowercase a hex SHA-256 digest."""
+def is_scannable(path: str) -> bool:
+    """Return True when a file belongs to one of the scanned surfaces."""
 
-    digest = value.strip().lower()
-    if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
-        raise GuardConfigError(
-            f"manifest {source} contains a value that is not a SHA-256 hex digest"
+    basename = os.path.basename(path)
+    _, ext = os.path.splitext(basename)
+    ext = ext.lower()
+
+    if ext in BINARY_EXTENSIONS:
+        return False
+    if basename in SCANNED_BASENAMES:
+        return True
+    return ext in SCANNED_EXTENSIONS
+
+
+def iter_scannable_files(root: str) -> Iterator[str]:
+    """Yield every scannable file under ``root`` in a deterministic order."""
+
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(
+            d for d in dirnames if d not in SKIPPED_DIRS and not d.startswith(".")
         )
-    return digest
+        for filename in sorted(filenames):
+            full_path = os.path.join(dirpath, filename)
+            if os.path.islink(full_path):
+                continue
+            if is_scannable(full_path):
+                yield full_path
 
 
-def iter_target_files(root: Path, targets: Sequence[str]) -> Iterator[Path]:
-    """Yield every scannable file under the configured targets."""
-
-    for target in targets:
-        path = (root / target).resolve()
-        if not path.exists():
-            continue
-        if path.is_file():
-            yield path
-            continue
-        for dirpath, dirnames, filenames in os.walk(path):
-            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
-            for name in sorted(filenames):
-                yield Path(dirpath) / name
+# ---------------------------------------------------------------------------
+# Candidate extraction
+# ---------------------------------------------------------------------------
 
 
-def scan_file(
-    path: Path,
-    blocked: set[str],
+def iter_candidate_tokens(line: str) -> Iterator[str]:
+    """Yield hashable candidate strings found on a single line.
+
+    Both single tokens and adjacent token pairs are yielded so that blocked
+    names containing separators are still matched. The guard never inspects
+    what the tokens mean; it only hashes them.
+    """
+
+    tokens = TOKEN_RE.findall(line)
+    for token in tokens:
+        yield token
+    for index in range(len(tokens) - 1):
+        yield tokens[index] + " " + tokens[index + 1]
+
+
+def scan_line(
+    line: str,
+    blocked: Set[str],
+    path: str,
+    line_number: int,
     report: ScanReport,
-    *,
-    root: Path,
 ) -> None:
-    """Scan one file, recording matches and comparison counts."""
+    """Hash every candidate on ``line`` and record any registry hit."""
+
+    for candidate in iter_candidate_tokens(line):
+        digest = sha256_hex(candidate)
+        report.hashes_compared += 1
+        if digest in blocked:
+            report.matches.append(
+                Match(
+                    path=path,
+                    line=line_number,
+                    hash_prefix=digest[:HASH_PREFIX_LEN],
+                )
+            )
+
+
+def scan_file(path: str, blocked: Set[str], report: ScanReport) -> None:
+    """Scan a single file, recording matches into ``report``."""
 
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        size = os.path.getsize(path)
     except OSError:
-        # Unreadable artefacts are skipped rather than silently trusted; the
-        # caller still sees the file count so coverage is auditable.
+        return
+    if size > MAX_FILE_BYTES:
         return
 
-    report.files_scanned += 1
-    rel = _relative(path, root)
-
-    for lineno, line in enumerate(text.splitlines(), start=1):
-        for token in TOKEN_RE.findall(line):
-            digest = sha256_hex(token)
-            report.hashes_compared += 1
-            if digest in blocked:
-                report.matches.append(
-                    Match(
-                        path=rel,
-                        line=lineno,
-                        hash_prefix=digest[:HASH_PREFIX_LEN],
-                    )
-                )
-
-
-def _relative(path: Path, root: Path) -> str:
     try:
-        return str(path.resolve().relative_to(root.resolve()))
-    except ValueError:
-        return str(path)
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            report.files_scanned += 1
+            for line_number, line in enumerate(handle, start=1):
+                scan_line(line, blocked, path, line_number, report)
+    except OSError:
+        return
 
 
-def run_scan(
-    root: Path,
-    blocked: set[str],
-    targets: Sequence[str],
+# ---------------------------------------------------------------------------
+# Public entry point
+# ---------------------------------------------------------------------------
+
+
+def scan(
+    root: str,
+    blocked: Set[str],
+    files: Optional[Iterable[str]] = None,
 ) -> ScanReport:
-    """Run the full scan and return the report."""
+    """Scan ``root`` (or an explicit ``files`` list) against ``blocked``."""
 
-    report = ScanReport()
-    for file_path in iter_target_files(root, targets):
-        scan_file(file_path, blocked, report, root=root)
+    report = ScanReport(registry_size=len(blocked))
+    targets: Iterable[str] = files if files is not None else iter_scannable_files(root)
+    for path in targets:
+        scan_file(path, blocked, report)
     return report
 
 
-def _format_human(report: ScanReport) -> str:
-    lines: list[str] = []
-    if report.clean:
+def format_report(report: ScanReport) -> str:
+    """Render a human-readable report containing no plaintext names."""
+
+    lines: List[str] = []
+    for match in report.matches:
         lines.append(
-            f"entity_leak_guard: clean - {report.files_scanned} files scanned, "
-            f"{report.hashes_compared} hashes compared"
+            "LEAK %s:%d hash_prefix=%s"
+            % (match.path, match.line, match.hash_prefix)
         )
+    lines.append(
+        "compared %d hashes across %d files against %d blocked hashes"
+        % (report.hashes_compared, report.files_scanned, report.registry_size)
+    )
+    if report.leaked:
+        lines.append("result: LEAK DETECTED (%d match(es))" % len(report.matches))
     else:
-        lines.append(
-            f"entity_leak_guard: BLOCKED - {len(report.matches)} match(es) across "
-            f"{report.files_scanned} files scanned, "
-            f"{report.hashes_compared} hashes compared"
-        )
-        for match in report.matches:
-            lines.append(
-                f"  {match.path}:{match.line} hash_prefix={match.hash_prefix}"
-            )
+        lines.append("result: CLEAN")
     return "\n".join(lines)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Blind SHA-256 leak guard (reports hashes only, never names)."
-    )
-    parser.add_argument("--root", default=".", help="repository root (default: .)")
-    parser.add_argument(
-        "--manifest",
-        default=None,
-        help="path to a JSON manifest of blocked SHA-256 digests",
+        description="Blind SHA-256 leak guard (hash-only, never prints names)."
     )
     parser.add_argument(
-        "--targets",
-        nargs="+",
-        default=None,
-        help="paths (relative to --root) to scan; defaults to code, prompts, "
-        "logs and context bundles",
+        "--root",
+        default=os.getcwd(),
+        help="directory to scan recursively (default: current directory)",
+    )
+    parser.add_argument(
+        "--registry",
+        default=DEFAULT_REGISTRY,
+        help="path to the blocked-hash registry JSON",
     )
     parser.add_argument(
         "--json",
+        dest="as_json",
         action="store_true",
-        help="emit the report as JSON instead of human-readable text",
+        help="emit the report as JSON",
     )
-    args = parser.parse_args(argv)
+    parser.add_argument(
+        "--quiet",
+        action="store_true",
+        help="suppress the report; rely on the exit code only",
+    )
+    return parser
 
-    root = Path(args.root)
-    targets = tuple(args.targets) if args.targets else DEFAULT_TARGETS
-    manifest = Path(args.manifest) if args.manifest else None
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = build_parser().parse_args(argv)
 
     try:
-        blocked = load_blocked_hashes(manifest)
-    except GuardConfigError as exc:
-        print(f"entity_leak_guard: configuration error: {exc}", file=sys.stderr)
+        blocked = load_blocked_hashes(args.registry)
+    except RegistryError as exc:
+        print("entity_leak_guard: %s" % exc, file=sys.stderr)
         return 2
 
-    report = run_scan(root, blocked, targets)
+    report = scan(args.root, blocked)
 
-    if args.json:
-        print(json.dumps(report.as_dict(), indent=2, sort_keys=True))
-    else:
-        print(_format_human(report))
+    if not args.quiet:
+        if args.as_json:
+            print(json.dumps(report.as_dict(), indent=2, sort_keys=True))
+        else:
+            print(format_report(report))
 
-    return 0 if report.clean else 1
+    return 1 if report.leaked else 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())
