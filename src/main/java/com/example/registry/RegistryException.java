@@ -1,53 +1,47 @@
 package com.example.registry;
 
 /**
- * Raised when the ontology catalogue cannot be ingested.
+ * Raised when the ontology catalogue fails validation.
  *
- * <p>The message is built exclusively from {@link RegistryError}, a code token
- * (ENT-xxx / SLOT-xx) and an optional file offset. Real entity names are never
- * part of the message, so the exception is safe to log and to surface in CI.
+ * <p>The message is deliberately restricted to the error code, the offending
+ * coded identifier (if any) and the file offset. It never carries free text
+ * taken from the catalogue, so a leaked real name cannot travel through logs.
  */
 public class RegistryException extends RuntimeException {
 
     private final RegistryError error;
     private final String code;
-    private final Integer offset;
+    private final int offset;
 
-    public RegistryException(RegistryError error, String code, Integer offset, String detail) {
+    public RegistryException(RegistryError error, String code, int offset, String detail) {
         super(buildMessage(error, code, offset, detail));
         this.error = error;
         this.code = code;
         this.offset = offset;
     }
 
-    public RegistryException(RegistryError error, String code, String detail) {
-        this(error, code, null, detail);
-    }
-
-    private static String buildMessage(RegistryError error, String code, Integer offset, String detail) {
+    private static String buildMessage(RegistryError error, String code, int offset, String detail) {
         StringBuilder sb = new StringBuilder();
-        sb.append(error.name());
+        sb.append(error.wireName());
         if (code != null && !code.isEmpty()) {
             sb.append(" code=").append(code);
         }
-        if (offset != null) {
-            sb.append(" offset=").append(offset);
-        }
+        sb.append(" offset=").append(offset);
         if (detail != null && !detail.isEmpty()) {
             sb.append(" detail=").append(detail);
         }
         return sb.toString();
     }
 
-    public RegistryError getError() {
+    public RegistryError error() {
         return error;
     }
 
-    public String getCode() {
+    public String code() {
         return code;
     }
 
-    public Integer getOffset() {
+    public int offset() {
         return offset;
     }
 }
