@@ -1,5 +1,9 @@
 name: CI
 
+# The entity leak guard runs as a mandatory stage before the build.
+# It fails the job (non-zero exit) when any anonymisation leak is detected,
+# so a leak cannot reach a pull request regardless of operator diligence.
+
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -8,6 +12,31 @@ on:
       - main
 
 jobs:
+  entity-leak-guard:
+    name: Entity Leak Guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run entity leak guard
+        run: |
+          python3 scripts/entity_leak_guard.py --scan-dir . | tee leak-guard.log
+          echo "Entity leak guard passed."
+
+      - name: Upload leak guard log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: leak-guard-log
+          path: leak-guard.log
+          if-no-files-found: ignore
+
   backend-verification:
     name: Backend Verification
     runs-on: ubuntu-latest

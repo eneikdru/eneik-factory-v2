@@ -14,6 +14,8 @@
     <version>0.0.1-SNAPSHOT</version>
     <packaging>jar</packaging>
     <properties>
+    <eneik.leak.guard.script>${project.basedir}/scripts/entity_leak_guard.py</eneik.leak.guard.script>
+    <eneik.leak.guard.enabled>true</eneik.leak.guard.enabled>
         <java.version>21</java.version>
     </properties>
     <dependencies>
