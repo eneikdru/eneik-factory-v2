@@ -1,78 +1,55 @@
 package com.example.registry;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
-import java.util.List;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
+import java.util.Arrays;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class EntityRegistryServiceTest {
 
-    private EntityRegistryService service;
-
-    @BeforeEach
-    void setUp() {
-        service = EntityRegistryService.fromClasspath("registry/entities.json");
+    private static EntityRecord record(String code, String slot) {
+        return new EntityRecord(code, slot, 1.0, 1.5);
     }
 
     @Test
-    void resolvesKnownCodeToSlotAndCodedMetadata() {
-        EntityRecord record = service.resolveCode("ENT-042");
-        assertEquals("ENT-042", record.code());
-        assertEquals("SLOT-001", record.slot());
-        assertEquals("T2", record.metadata().get("tier"));
-        assertFalse(record.metadata().containsKey("name"));
-        assertFalse(record.metadata().containsKey("realName"));
+    void slotQueryReturnsMembersInStableCodeOrder() {
+        EntityRegistryService registry = new EntityRegistryService();
+        registry.replaceAll(Arrays.asList(
+                record("ENT-003", "SLOT-02"),
+                record("ENT-001", "SLOT-02"),
+                record("ENT-002", "SLOT-02")));
+
+        List<EntityRecord> members = registry.bySlot("SLOT-02");
+        assertEquals(3, members.size());
+        assertEquals("ENT-001", members.get(0).getCode());
+        assertEquals("ENT-002", members.get(1).getCode());
+        assertEquals("ENT-003", members.get(2).getCode());
     }
 
     @Test
-    void unknownCodeYieldsCoded404() {
-        RegistryException ex = assertThrows(RegistryException.class, () -> service.resolveCode("ENT-999"));
-        assertEquals(RegistryError.UNKNOWN_CODE, ex.error());
-        assertEquals(404, ex.error().httpStatus());
-        assertEquals("ERR_UNKNOWN_CODE", ex.getMessage());
+    void reingestionIsIdempotent() {
+        EntityRegistryService registry = new EntityRegistryService();
+        List<EntityRecord> records = Arrays.asList(
+                record("ENT-001", "SLOT-00"),
+                record("ENT-002", "SLOT-01"));
+
+        registry.replaceAll(records);
+        int firstSize = registry.size();
+        registry.replaceAll(records);
+
+        assertEquals(firstSize, registry.size());
+        assertEquals(2, registry.size());
     }
 
     @Test
-    void malformedCodeYieldsCoded400() {
-        RegistryException ex = assertThrows(RegistryException.class, () -> service.resolveCode("not-a-code"));
-        assertEquals(RegistryError.INVALID_CODE, ex.error());
-        assertEquals(400, ex.error().httpStatus());
-    }
-
-    @Test
-    void nullCodeYieldsCoded400() {
-        RegistryException ex = assertThrows(RegistryException.class, () -> service.resolveCode(null));
-        assertEquals(RegistryError.INVALID_CODE, ex.error());
-    }
-
-    @Test
-    void slotResolvesAllMemberCodesInStableOrder() {
-        List<String> members = service.resolveSlot("SLOT-001");
-        assertEquals(List.of("ENT-042", "ENT-043"), members);
-        assertEquals(members, service.resolveSlot("SLOT-001"));
-    }
-
-    @Test
-    void unknownSlotYieldsCoded404() {
-        RegistryException ex = assertThrows(RegistryException.class, () -> service.resolveSlot("SLOT-999"));
-        assertEquals(RegistryError.UNKNOWN_SLOT, ex.error());
-    }
-
-    @Test
-    void malformedSlotYieldsCoded400() {
-        RegistryException ex = assertThrows(RegistryException.class, () -> service.resolveSlot("slot-1"));
-        assertEquals(RegistryError.INVALID_SLOT, ex.error());
-    }
-
-    @Test
-    void errorMessagesCarryNoStackTraceOrFileContent() {
-        RegistryException ex = assertThrows(RegistryException.class, () -> service.resolveCode("ENT-999"));
-        assertTrue(ex.getMessage().startsWith("ERR_"));
-        assertFalse(ex.getMessage().contains("/"));
-        assertFalse(ex.getMessage().contains(".java"));
+    void duplicateCodeIsRejected() {
+        EntityRegistryService registry = new EntityRegistryService();
+        RegistryException ex = assertThrows(RegistryException.class, () -> registry.replaceAll(Arrays.asList(
+                record("ENT-001", "SLOT-00"),
+                record("ENT-001", "SLOT-01"))));
+        assertEquals(RegistryError.DUPLICATE_CODE, ex.getError());
     }
 }

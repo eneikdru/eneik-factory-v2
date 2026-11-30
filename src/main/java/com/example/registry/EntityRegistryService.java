@@ -1,108 +1,75 @@
 package com.example.registry;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.io.IOException;
-import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.regex.Pattern;
+import java.util.TreeMap;
 
 /**
- * Read-only registry lookup service.
+ * In-memory, code-only registry of ontology entities.
  *
- * <p>Resolves a code to its owning slot and coded metadata, and a slot to its
- * member codes in stable order. No real-name field is ever exposed: the
- * registry resource carries only codes and coded metadata.
+ * <p>Invariants:
+ * <ul>
+ *   <li>every record is keyed by a unique ENT-xxx code;</li>
+ *   <li>every record is bound to exactly one SLOT-xx;</li>
+ *   <li>slot queries return members in stable, deterministic code order;</li>
+ *   <li>re-ingesting the same catalogue yields an identical state (idempotent).</li>
+ * </ul>
  */
 public final class EntityRegistryService {
 
-    private static final Pattern CODE_PATTERN = Pattern.compile("^ENT-[0-9]{3,}$");
-    private static final Pattern SLOT_PATTERN = Pattern.compile("^SLOT-[0-9]{3,}$");
+    private final Map<String, EntityRecord> byCode = new TreeMap<>();
 
-    private final Map<String, EntityRecord> byCode;
-    private final Map<String, List<String>> codesBySlot;
-
-    public EntityRegistryService(Map<String, EntityRecord> byCode) {
-        Map<String, EntityRecord> codeIndex = new LinkedHashMap<>();
-        Map<String, List<String>> slotIndex = new LinkedHashMap<>();
-        for (Map.Entry<String, EntityRecord> entry : byCode.entrySet()) {
-            EntityRecord record = entry.getValue();
-            codeIndex.put(entry.getKey(), record);
-            slotIndex.computeIfAbsent(record.slot(), k -> new ArrayList<>()).add(entry.getKey());
-        }
-        for (List<String> members : slotIndex.values()) {
-            Collections.sort(members);
-        }
-        this.byCode = Collections.unmodifiableMap(codeIndex);
-        Map<String, List<String>> frozen = new LinkedHashMap<>();
-        for (Map.Entry<String, List<String>> entry : slotIndex.entrySet()) {
-            frozen.put(entry.getKey(), Collections.unmodifiableList(entry.getValue()));
-        }
-        this.codesBySlot = Collections.unmodifiableMap(frozen);
-    }
-
-    /** Loads the registry from a classpath JSON resource. */
-    public static EntityRegistryService fromClasspath(String resourcePath) {
-        ObjectMapper mapper = new ObjectMapper();
-        try (InputStream in = EntityRegistryService.class.getClassLoader().getResourceAsStream(resourcePath)) {
-            if (in == null) {
-                throw new RegistryException(RegistryError.REGISTRY_UNAVAILABLE);
+    /**
+     * Replaces the registry content with the supplied records.
+     *
+     * <p>Idempotent by construction: the previous state is discarded and the new
+     * state is a pure function of the input, so a second run on the same file
+     * produces an identical registry and never duplicates records.
+     */
+    public void replaceAll(List<EntityRecord> records) {
+        Map<String, EntityRecord> next = new TreeMap<>();
+        for (EntityRecord record : records) {
+            EntityRecord previous = next.put(record.getCode(), record);
+            if (previous != null) {
+                throw new RegistryException(
+                        RegistryError.DUPLICATE_CODE, record.getCode(), "duplicate in catalogue");
             }
-            JsonNode root = mapper.readTree(in);
-            JsonNode entities = root.path("entities");
-            if (!entities.isArray()) {
-                throw new RegistryException(RegistryError.REGISTRY_UNAVAILABLE);
+        }
+        byCode.clear();
+        byCode.putAll(next);
+    }
+
+    public int size() {
+        return byCode.size();
+    }
+
+    public EntityRecord get(String code) {
+        return byCode.get(code);
+    }
+
+    /**
+     * Returns the members of a slot, ordered by code.
+     *
+     * <p>The order is derived from the sorted code map, so it is stable across
+     * runs and independent of catalogue file order.
+     */
+    public List<EntityRecord> bySlot(String slot) {
+        List<EntityRecord> members = new ArrayList<>();
+        for (EntityRecord record : byCode.values()) {
+            if (record.getSlot().equals(slot)) {
+                members.add(record);
             }
-            Map<String, EntityRecord> index = new LinkedHashMap<>();
-            for (JsonNode node : entities) {
-                String code = node.path("code").asText(null);
-                String slot = node.path("slot").asText(null);
-                if (code == null || slot == null) {
-                    throw new RegistryException(RegistryError.REGISTRY_UNAVAILABLE);
-                }
-                Map<String, String> metadata = new LinkedHashMap<>();
-                JsonNode meta = node.path("metadata");
-                if (meta.isObject()) {
-                    meta.fields().forEachRemaining(e -> metadata.put(e.getKey(), e.getValue().asText()));
-                }
-                index.put(code, new EntityRecord(code, slot, Collections.unmodifiableMap(metadata)));
-            }
-            return new EntityRegistryService(index);
-        } catch (IOException e) {
-            throw new RegistryException(RegistryError.REGISTRY_UNAVAILABLE);
         }
+        return Collections.unmodifiableList(members);
     }
 
-    /** Resolves a code to its owning slot and coded metadata. */
-    public EntityRecord resolveCode(String code) {
-        if (code == null || !CODE_PATTERN.matcher(code).matches()) {
-            throw new RegistryException(RegistryError.INVALID_CODE);
-        }
-        EntityRecord record = byCode.get(code);
-        if (record == null) {
-            throw new RegistryException(RegistryError.UNKNOWN_CODE);
-        }
-        return record;
-    }
-
-    /** Resolves a slot to all member codes in stable (lexicographic) order. */
-    public List<String> resolveSlot(String slot) {
-        if (slot == null || !SLOT_PATTERN.matcher(slot).matches()) {
-            throw new RegistryException(RegistryError.INVALID_SLOT);
-        }
-        List<String> members = codesBySlot.get(slot);
-        if (members == null) {
-            throw new RegistryException(RegistryError.UNKNOWN_SLOT);
-        }
-        return members;
-    }
-
-    public Optional<EntityRecord> findCode(String code) {
-        return Optional.ofNullable(byCode.get(code));
+    /**
+     * Returns a snapshot of the registry keyed by code, in code order.
+     */
+    public Map<String, EntityRecord> snapshot() {
+        return Collections.unmodifiableMap(new LinkedHashMap<>(byCode));
     }
 }

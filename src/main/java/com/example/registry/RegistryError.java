@@ -1,26 +1,32 @@
 package com.example.registry;
 
-/** Coded error identifiers. No message ever carries a real name or file content. */
+/**
+ * Machine-readable registry error codes.
+ *
+ * <p>Every code is deliberately name-free: an error may identify a code (ENT-xxx),
+ * a slot (SLOT-xx) or a file offset, but never a real entity name. This is the
+ * blind-leak invariant of the ontology catalogue (EWO-01).
+ */
 public enum RegistryError {
-    INVALID_CODE(400, "ERR_INVALID_CODE"),
-    INVALID_SLOT(400, "ERR_INVALID_SLOT"),
-    UNKNOWN_CODE(404, "ERR_UNKNOWN_CODE"),
-    UNKNOWN_SLOT(404, "ERR_UNKNOWN_SLOT"),
-    REGISTRY_UNAVAILABLE(503, "ERR_REGISTRY_UNAVAILABLE");
 
-    private final int httpStatus;
-    private final String identifier;
+    /** A catalogue entry has no code field at all. */
+    MISSING_CODE,
 
-    RegistryError(int httpStatus, String identifier) {
-        this.httpStatus = httpStatus;
-        this.identifier = identifier;
-    }
+    /** Two catalogue entries carry the same code. */
+    DUPLICATE_CODE,
 
-    public int httpStatus() {
-        return httpStatus;
-    }
+    /** A coded field (code or slot) contains free text instead of a coded token. */
+    FREE_TEXT_IN_CODED_FIELD,
 
-    public String identifier() {
-        return identifier;
-    }
+    /** A code does not match the ENT-xxx shape. */
+    MALFORMED_CODE,
+
+    /** A slot does not match the SLOT-xx shape or is outside SLOT-00..SLOT-12. */
+    MALFORMED_SLOT,
+
+    /** A weight is missing, non-numeric, or outside its tier bounds. */
+    INVALID_WEIGHT,
+
+    /** The catalogue file could not be read or parsed as JSON. */
+    UNREADABLE_CATALOGUE
 }
