@@ -2,6 +2,7 @@ package com.eneik.factory.registry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -45,6 +46,41 @@ class CodedEntityRegistryTest {
         }
         assertEquals(expected, registry.entityIds());
         assertEquals(86, registry.entityIds().size());
+    }
+
+    @Test
+    void rejectsMalformedCodedIdsWithoutThrowing() {
+        assertFalse(registry.resolve("").isFound());
+        assertFalse(registry.resolve("ENT-42").isFound());
+        assertFalse(registry.resolve("ENT-0042").isFound());
+        assertFalse(registry.resolve("ent-042").isFound());
+        assertFalse(registry.resolve("ENT-087").isFound());
+        assertFalse(registry.resolve("ENT-000").isFound());
+        assertFalse(registry.resolve(" ENT-042").isFound());
+    }
+
+    @Test
+    void everyResolvedEntityRespectsItsTierCeiling() {
+        for (String id : registry.entityIds()) {
+            CodedEntity entity = registry.resolve(id).entity().orElseThrow();
+            assertTrue(entity.baseWeight() <= entity.weightCeiling(),
+                    id + " base weight exceeds its ceiling");
+            switch (entity.tier()) {
+                case T1 -> assertTrue(entity.weightCeiling() <= 1.5,
+                        id + " T1 ceiling must never exceed 1.5");
+                case T2 -> assertTrue(entity.weightCeiling() <= 4.0,
+                        id + " T2 ceiling must never exceed 4.0");
+                case T3 -> assertTrue(entity.weightCeiling() <= 8.0,
+                        id + " T3 ceiling must never exceed 8.0");
+                default -> throw new AssertionError("unexpected tier for " + id);
+            }
+        }
+    }
+
+    @Test
+    void entityIdsViewIsUnmodifiable() {
+        assertThrows(UnsupportedOperationException.class,
+                () -> registry.entityIds().add("ENT-999"));
     }
 
     @Test
