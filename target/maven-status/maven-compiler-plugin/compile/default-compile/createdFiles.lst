@@ -1,0 +1,7 @@
+com/eneik/ontology/registry/OntologyRegistry.class
+com/eneik/ontology/registry/InMemoryOntologyRegistry.class
+com/eneik/ontology/registry/OntologyIngestionException$Kind.class
+com/eneik/ontology/registry/OntologyIngestionException.class
+com/eneik/ontology/registry/OntologyIngestionService.class
+com/eneik/ontology/registry/OntologyEntity.class
+com/eneik/ontology/registry/OntologyCatalogueParser.class

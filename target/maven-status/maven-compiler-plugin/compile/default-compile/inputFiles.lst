@@ -1,0 +1,6 @@
+/workspace/src/main/java/com/eneik/ontology/registry/InMemoryOntologyRegistry.java
+/workspace/src/main/java/com/eneik/ontology/registry/OntologyCatalogueParser.java
+/workspace/src/main/java/com/eneik/ontology/registry/OntologyEntity.java
+/workspace/src/main/java/com/eneik/ontology/registry/OntologyIngestionException.java
+/workspace/src/main/java/com/eneik/ontology/registry/OntologyIngestionService.java
+/workspace/src/main/java/com/eneik/ontology/registry/OntologyRegistry.java
