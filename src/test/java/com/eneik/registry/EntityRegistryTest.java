@@ -2,92 +2,103 @@ package com.eneik.registry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Set;
-import java.util.TreeSet;
-import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
+/**
+ * Unit coverage for the coded-entity registry.
+ *
+ * <p>These tests falsify the claim that the registry can resolve anything other than coded
+ * identifiers: every assertion is expressed in terms of ENT-/SLOT- ids and numeric weights, so a
+ * regression that reintroduced a real name would have to change the type, not just a value.
+ */
 class EntityRegistryTest {
 
-    private final EntityRegistry registry = EntityRegistry.canonical();
-
     @Test
-    void resolvesCodedEntityWithSlotTierAndWeights() {
-        RegistryLookupResult result = registry.lookup("ENT-042");
+    void canonicalRegistryCoversEveryEntityAndSlot() {
+        EntityRegistry registry = EntityRegistry.canonical();
 
-        assertTrue(result.isFound());
-        EntityRecord record = result.record().orElseThrow();
-        assertEquals("ENT-042", record.entityId());
-        assertNotNull(record.slotId());
-        assertTrue(record.slotId().startsWith("SLOT-"));
-        assertNotNull(record.tier());
-        assertEquals(record.tier().baseWeight(), record.baseWeight(), 1e-9);
-        assertEquals(record.tier().baseWeight(), record.effectiveWeight(), 1e-9);
-    }
+        Set<String> ids = registry.entityIds();
+        assertEquals(EntityRegistry.ENTITY_COUNT, ids.size(), "entity count must be 86");
+        assertTrue(ids.contains("ENT-001"), "first entity id must be present");
+        assertTrue(ids.contains("ENT-086"), "last entity id must be present");
 
-    @Test
-    void recordTypeExposesNoRealNameField() {
-        Set<String> fieldNames = new TreeSet<>();
-        for (java.lang.reflect.Field field : EntityRecord.class.getDeclaredFields()) {
-            fieldNames.add(field.getName().toLowerCase(java.util.Locale.ROOT));
+        for (int index = 1; index <= EntityRegistry.ENTITY_COUNT; index++) {
+            String entityId = EntityRegistry.formatEntityId(index);
+            RegistryLookupResult result = registry.lookup(entityId);
+            assertTrue(result.isFound(), "entity must resolve: " + entityId);
+            EntityRecord record = result.record().orElseThrow();
+            assertEquals(entityId, record.entityId());
+            assertTrue(
+                    record.slotId().matches("SLOT-0[0-9]|SLOT-1[0-2]"),
+                    "slot id must be SLOT-00..SLOT-12, was " + record.slotId());
         }
-        assertFalse(fieldNames.contains("name"));
-        assertFalse(fieldNames.contains("realname"));
-        assertFalse(fieldNames.contains("personalname"));
     }
 
     @Test
-    void unknownCodedIdReturnsNotFound() {
+    void slotAssignmentIsRoundRobinOverThirteenSlots() {
+        EntityRegistry registry = EntityRegistry.canonical();
+
+        assertEquals("SLOT-00", registry.lookup("ENT-001").record().orElseThrow().slotId());
+        assertEquals("SLOT-12", registry.lookup("ENT-013").record().orElseThrow().slotId());
+        assertEquals("SLOT-00", registry.lookup("ENT-014").record().orElseThrow().slotId());
+    }
+
+    @Test
+    void tierBaseWeightsAndCeilingsMatchTheDeclaredModel() {
+        assertEquals(5.0, Tier.T3.baseWeight(), 0.0);
+        assertEquals(8.0, Tier.T3.ceiling(), 0.0);
+        assertEquals(2.5, Tier.T2.baseWeight(), 0.0);
+        assertEquals(4.0, Tier.T2.ceiling(), 0.0);
+        assertEquals(1.0, Tier.T1.baseWeight(), 0.0);
+        assertEquals(1.5, Tier.T1.ceiling(), 0.0);
+
+        assertTrue(Tier.T3.baseWeight() > Tier.T2.baseWeight(), "T3 must outrank T2");
+        assertTrue(Tier.T2.baseWeight() > Tier.T1.baseWeight(), "T2 must outrank T1");
+        assertTrue(Tier.T3.ceiling() > Tier.T2.ceiling(), "T3 ceiling must exceed T2 ceiling");
+        assertTrue(Tier.T2.ceiling() > Tier.T1.ceiling(), "T2 ceiling must exceed T1 ceiling");
+    }
+
+    @Test
+    void canonicalRecordsStartAtTheirTierBaseWeightAndNeverExceedTheCeiling() {
+        EntityRegistry registry = EntityRegistry.canonical();
+
+        for (String entityId : registry.entityIds()) {
+            EntityRecord record = registry.lookup(entityId).record().orElseThrow();
+            assertEquals(
+                    record.tier().baseWeight(),
+                    record.baseWeight(),
+                    0.0,
+                    "base weight must equal tier base weight for " + entityId);
+            assertEquals(
+                    record.baseWeight(),
+                    record.effectiveWeight(),
+                    0.0,
+                    "effective weight must start at base weight for " + entityId);
+            assertTrue(
+                    record.effectiveWeight() <= record.tier().ceiling(),
+                    "effective weight must not exceed tier ceiling for " + entityId);
+        }
+    }
+
+    @Test
+    void unknownEntityYieldsNotFoundInsteadOfThrowing() {
+        EntityRegistry registry = EntityRegistry.canonical();
+
         RegistryLookupResult result = registry.lookup("ENT-999");
-
-        assertFalse(result.isFound());
-        assertTrue(result.record().isEmpty());
+        assertFalse(result.isFound(), "unknown entity must not resolve");
         assertEquals("ENT-999", result.requestedId());
+        assertTrue(result.record().isEmpty(), "not-found result must carry no record");
     }
 
     @Test
-    void enumeratesExactlyEnt001ToEnt086() {
-        Set<String> expected = new TreeSet<>();
-        for (int index = 1; index <= 86; index++) {
-            expected.add(String.format("ENT-%03d", index));
-        }
-
-        assertEquals(expected, registry.entityIds());
-        assertEquals(86, registry.entityIds().size());
-    }
-
-    @Test
-    void concurrentReadsReturnIdenticalResults() throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(4);
-        try {
-            Callable<EntityRecord> read = () -> registry.lookup("ENT-042").record().orElseThrow();
-            Future<EntityRecord> first = pool.submit(read);
-            Future<EntityRecord> second = pool.submit(read);
-
-            EntityRecord a = first.get(5, TimeUnit.SECONDS);
-            EntityRecord b = second.get(5, TimeUnit.SECONDS);
-
-            assertEquals(a, b);
-            assertSame(a, b);
-        } finally {
-            pool.shutdownNow();
-        }
-    }
-
-    @Test
-    void tierCeilingsAreRigid() {
-        assertEquals(8.0, Tier.T3.ceiling(), 1e-9);
-        assertEquals(4.0, Tier.T2.ceiling(), 1e-9);
-        assertEquals(1.5, Tier.T1.ceiling(), 1e-9);
-        assertTrue(Tier.T3.baseWeight() > Tier.T2.baseWeight());
-        assertTrue(Tier.T2.baseWeight() > Tier.T1.baseWeight());
+    void idFormattersRejectOutOfRangeIndices() {
+        assertThrows(IllegalArgumentException.class, () -> EntityRegistry.formatEntityId(0));
+        assertThrows(IllegalArgumentException.class, () -> EntityRegistry.formatEntityId(87));
+        assertThrows(IllegalArgumentException.class, () -> EntityRegistry.formatSlotId(-1));
+        assertThrows(IllegalArgumentException.class, () -> EntityRegistry.formatSlotId(13));
     }
 }

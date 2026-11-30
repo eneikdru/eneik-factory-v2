@@ -41,6 +41,15 @@ guard fails loudly with exit code 2 rather than silently passing.
 
 ## Verification
 
+The guard's pure hashing/matching logic, its registry loading, its exit-code
+mapping and the end-to-end operator journey are covered by a deterministic
+`unittest` suite (no clock, no random source, no network):
+
 ```bash
-python -m pytest tools/test_entity_leak_guard.py -q
+python3 -m unittest scripts.test_entity_leak_guard -v
 ```
+
+Exit-code contract exercised by the suite: `0` clean, `1` leak found, `2`
+configuration/registry error. The end-to-end case seeds a synthetic blocked
+token into a fixture repository and asserts that the run aborts, names the
+offending file and line, and never prints the blocked value.
