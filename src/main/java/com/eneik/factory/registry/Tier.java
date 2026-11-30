@@ -1,29 +1,42 @@
 package com.eneik.factory.registry;
 
 /**
- * Three-tier weighting layer. T3 (modern) outranks T2 (transitional) which
- * outranks T1 (classical floor). Each tier carries its own base weight and a
- * hard ceiling that no calibration may exceed.
+ * Weight tier of a coded entity.
+ *
+ * <p>T3 (modern) has decisive priority over T2 (transitional) and T1 (classical
+ * floor). The base weight and hard ceiling are fixed per tier so that ranking
+ * cannot drift.
  */
 public enum Tier {
 
-    T1(1.0, 1.5),
-    T2(2.5, 4.0),
-    T3(5.0, 8.0);
+    T1(1.0d, 1.5d),
+    T2(2.5d, 4.0d),
+    T3(5.0d, 8.0d);
 
     private final double baseWeight;
-    private final double weightCeiling;
+    private final double ceiling;
 
-    Tier(double baseWeight, double weightCeiling) {
+    Tier(double baseWeight, double ceiling) {
         this.baseWeight = baseWeight;
-        this.weightCeiling = weightCeiling;
+        this.ceiling = ceiling;
     }
 
     public double baseWeight() {
         return baseWeight;
     }
 
-    public double weightCeiling() {
-        return weightCeiling;
+    public double ceiling() {
+        return ceiling;
+    }
+
+    /** Clamps a candidate weight into this tier's [baseWeight, ceiling] band. */
+    public double clamp(double weight) {
+        if (weight < baseWeight) {
+            return baseWeight;
+        }
+        if (weight > ceiling) {
+            return ceiling;
+        }
+        return weight;
     }
 }

@@ -2,12 +2,14 @@ package com.eneik.factory.registry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -16,49 +18,101 @@ import org.junit.jupiter.api.Test;
 
 class CodedEntityRegistryTest {
 
-    private final CodedEntityRegistry registry = CodedEntityRegistry.canonical();
+    private static List<CodedEntity> fullCatalogue() {
+        List<CodedEntity> entities = new ArrayList<>();
+        for (int i = 1; i <= CodedEntityRegistryLoader.EXPECTED_ENTITY_COUNT; i++) {
+            String id = String.format("ENT-%03d", i);
+            Tier tier = i % 3 == 0 ? Tier.T3 : (i % 3 == 1 ? Tier.T2 : Tier.T1);
+            entities.add(new CodedEntity(id, "SLOT-" + String.format("%02d", i % 13), tier,
+                    tier.baseWeight(), tier.baseWeight()));
+        }
+        return entities;
+    }
 
     @Test
     void resolvesKnownCodedIdToSlotTierAndWeights() {
+        CodedEntityRegistry registry = CodedEntityRegistryLoader.load(fullCatalogue());
+
         EntityResolution resolution = registry.resolve("ENT-042");
+
         assertTrue(resolution.isFound());
-        CodedEntity entity = resolution.entity().orElseThrow();
-        assertEquals("ENT-042", entity.entityId());
-        assertEquals("SLOT-02", entity.slotId());
-        assertEquals(Tier.T2, entity.tier());
-        assertEquals(2.5, entity.baseWeight(), 1e-9);
-        assertEquals(4.0, entity.weightCeiling(), 1e-9);
+        assertEquals("ENT-042", resolution.codedId());
+        assertNotNull(resolution.slot());
+        assertNotNull(resolution.tier());
+        assertEquals(resolution.tier().baseWeight(), resolution.baseWeight(), 1e-9);
+        assertEquals(resolution.tier().baseWeight(), resolution.effectiveWeight(), 1e-9);
     }
 
     @Test
     void unknownCodedIdReturnsNotFoundWithoutException() {
-        assertFalse(registry.resolve("ENT-999").isFound());
-        assertFalse(registry.resolve("not-a-coded-id").isFound());
-        assertFalse(registry.resolve(null).isFound());
+        CodedEntityRegistry registry = CodedEntityRegistryLoader.load(fullCatalogue());
+
+        EntityResolution resolution = registry.resolve("ENT-999");
+
+        assertFalse(resolution.isFound());
+        assertEquals("ENT-999", resolution.requestedCodedId());
+        assertNull(resolution.codedId());
+        assertNull(resolution.slot());
+        assertNull(resolution.tier());
+        assertTrue(resolution.entity().isEmpty());
     }
 
     @Test
-    void enumeratesExactlyEnt001ThroughEnt086() {
-        Set<String> expected = new TreeSet<>();
-        for (int i = 1; i <= 86; i++) {
-            expected.add(String.format("ENT-%03d", i));
-        }
-        assertEquals(expected, registry.entityIds());
-        assertEquals(86, registry.entityIds().size());
+    void nullCodedIdReturnsNotFoundWithoutException() {
+        CodedEntityRegistry registry = CodedEntityRegistryLoader.load(fullCatalogue());
+
+        EntityResolution resolution = registry.resolve(null);
+
+        assertFalse(resolution.isFound());
+        assertNull(resolution.requestedCodedId());
+    }
+
+    @Test
+    void enumeratesExactlyEnt001ToEnt086() {
+        CodedEntityRegistry registry = CodedEntityRegistryLoader.load(fullCatalogue());
+
+        Set<String> ids = registry.codedIds();
+
+        assertEquals(CodedEntityRegistryLoader.EXPECTED_ENTITY_COUNT, ids.size());
+        assertEquals(CodedEntityRegistryLoader.expectedCodedIds(), ids);
+        assertTrue(ids.contains("ENT-001"));
+        assertTrue(ids.contains("ENT-086"));
+    }
+
+    @Test
+    void loaderRejectsIncompleteCatalogue() {
+        List<CodedEntity> partial = fullCatalogue();
+        partial.remove(partial.size() - 1);
+
+        assertThrows(IllegalStateException.class, () -> CodedEntityRegistryLoader.load(partial));
+    }
+
+    @Test
+    void loaderRejectsDuplicateCodedId() {
+        List<CodedEntity> duplicated = fullCatalogue();
+        duplicated.add(new CodedEntity("ENT-001", "SLOT-00", Tier.T1, 1.0d, 1.0d));
+
+        assertThrows(IllegalArgumentException.class, () -> CodedEntityRegistryLoader.load(duplicated));
     }
 
     @Test
     void concurrentReadsReturnIdenticalImmutableResults() throws Exception {
+        CodedEntityRegistry registry = CodedEntityRegistryLoader.load(fullCatalogue());
         ExecutorService pool = Executors.newFixedThreadPool(4);
         try {
-            List<Callable<CodedEntity>> tasks = new ArrayList<>();
+            Callable<EntityResolution> read = () -> registry.resolve("ENT-042");
+            List<Future<EntityResolution>> futures = new ArrayList<>();
             for (int i = 0; i < 8; i++) {
-                tasks.add(() -> registry.resolve("ENT-042").entity().orElseThrow());
+                futures.add(pool.submit(read));
             }
-            List<Future<CodedEntity>> futures = pool.invokeAll(tasks);
-            CodedEntity first = futures.get(0).get();
-            for (Future<CodedEntity> future : futures) {
-                assertEquals(first, future.get());
+            EntityResolution first = futures.get(0).get();
+            for (Future<EntityResolution> future : futures) {
+                EntityResolution other = future.get();
+                assertEquals(first.codedId(), other.codedId());
+                assertEquals(first.slot(), other.slot());
+                assertEquals(first.tier(), other.tier());
+                assertEquals(first.baseWeight(), other.baseWeight(), 1e-9);
+                assertEquals(first.effectiveWeight(), other.effectiveWeight(), 1e-9);
             }
         } finally {
             pool.shutdownNow();

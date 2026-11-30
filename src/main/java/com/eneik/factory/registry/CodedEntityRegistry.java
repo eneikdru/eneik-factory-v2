@@ -3,74 +3,88 @@ package com.eneik.factory.registry;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 
 /**
- * Registry resolving coded entities (ENT-001..ENT-086) to their slot, tier and
- * weights. Lookup is keyed only by coded identifier; the registry holds no
- * real-name data. The backing map is built once and never mutated, so
- * concurrent readers always observe identical immutable results.
+ * Immutable registry of coded entities keyed only by rigid coded identifiers
+ * (ENT-001..ENT-086).
+ *
+ * <p>Invariants:
+ * <ul>
+ *   <li>Every key is a coded id matching {@code ENT-\d{3}}; no real or personal
+ *       name is ever stored or exposed.</li>
+ *   <li>The registry is immutable after construction, so concurrent readers
+ *       always observe identical results for the same id.</li>
+ *   <li>Lookups of unknown ids return an explicit not-found result instead of
+ *       throwing or returning {@code null}.</li>
+ * </ul>
  */
 public final class CodedEntityRegistry {
 
-    public static final int ENTITY_COUNT = 86;
-    public static final int SLOT_COUNT = 13;
+    private static final Pattern CODED_ID = Pattern.compile("ENT-\\d{3}");
 
-    private final Map<String, CodedEntity> byId;
+    private final Map<String, CodedEntity> entities;
 
-    private CodedEntityRegistry(Map<String, CodedEntity> byId) {
-        this.byId = Collections.unmodifiableMap(byId);
+    private CodedEntityRegistry(Map<String, CodedEntity> entities) {
+        this.entities = Collections.unmodifiableMap(new LinkedHashMap<>(entities));
     }
 
     /**
-     * Builds the canonical registry: ENT-001..ENT-086, each assigned a slot
-     * SLOT-00..SLOT-12 and a tier. Assignment is deterministic (index-derived)
-     * so the same coded id always resolves to the same record.
+     * Builds a registry from the supplied entities, rejecting duplicate ids and
+     * malformed coded identifiers.
      */
-    public static CodedEntityRegistry canonical() {
-        Map<String, CodedEntity> map = new LinkedHashMap<>();
-        for (int i = 1; i <= ENTITY_COUNT; i++) {
-            String entityId = formatEntityId(i);
-            String slotId = formatSlotId((i - 1) % SLOT_COUNT);
-            Tier tier = tierFor(i);
-            map.put(entityId, new CodedEntity(entityId, slotId, tier, tier.baseWeight(), tier.weightCeiling()));
+    public static CodedEntityRegistry of(Iterable<CodedEntity> source) {
+        Objects.requireNonNull(source, "source");
+        Map<String, CodedEntity> byId = new LinkedHashMap<>();
+        for (CodedEntity entity : source) {
+            Objects.requireNonNull(entity, "entity");
+            String id = entity.codedId();
+            if (id == null || !CODED_ID.matcher(id).matches()) {
+                throw new IllegalArgumentException("Malformed coded id: " + id);
+            }
+            if (byId.putIfAbsent(id, entity) != null) {
+                throw new IllegalArgumentException("Duplicate coded id: " + id);
+            }
         }
-        return new CodedEntityRegistry(map);
+        return new CodedEntityRegistry(byId);
     }
 
     /**
-     * Resolves a coded id. Unknown ids yield a not-found result rather than an
-     * exception or null dereference.
+     * Resolves a coded id to its entity, slot, tier and weights.
+     *
+     * @return a present resolution when the id is known, otherwise an explicit
+     *         not-found resolution (never {@code null}, never an exception).
      */
-    public EntityResolution resolve(String entityId) {
-        if (entityId == null) {
-            return EntityResolution.notFound();
+    public EntityResolution resolve(String codedId) {
+        if (codedId == null) {
+            return EntityResolution.notFound(null);
         }
-        CodedEntity entity = byId.get(entityId);
-        return entity == null ? EntityResolution.notFound() : EntityResolution.found(entity);
-    }
-
-    /** All resolvable coded ids, in ascending order. */
-    public Set<String> entityIds() {
-        return Collections.unmodifiableSet(new TreeSet<>(byId.keySet()));
-    }
-
-    static String formatEntityId(int index) {
-        return String.format("ENT-%03d", index);
-    }
-
-    static String formatSlotId(int index) {
-        return String.format("SLOT-%02d", index);
-    }
-
-    private static Tier tierFor(int index) {
-        if (index <= 30) {
-            return Tier.T1;
+        CodedEntity entity = entities.get(codedId);
+        if (entity == null) {
+            return EntityResolution.notFound(codedId);
         }
-        if (index <= 60) {
-            return Tier.T2;
+        return EntityResolution.found(entity);
+    }
+
+    /** @return the immutable set of all resolvable coded ids. */
+    public Set<String> codedIds() {
+        return Collections.unmodifiableSet(new TreeSet<>(entities.keySet()));
+    }
+
+    /** @return the number of registered entities. */
+    public int size() {
+        return entities.size();
+    }
+
+    /** @return the entity for a coded id, if present. */
+    public Optional<CodedEntity> find(String codedId) {
+        if (codedId == null) {
+            return Optional.empty();
         }
-        return Tier.T3;
+        return Optional.ofNullable(entities.get(codedId));
     }
 }
