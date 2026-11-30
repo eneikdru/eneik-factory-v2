@@ -1,0 +1,5 @@
+com/eneik/factory/run/RunRecord.class
+com/eneik/factory/run/RunRepository.class
+com/eneik/factory/run/RunStatus.class
+com/eneik/factory/run/StageTransition.class
+com/eneik/factory/run/StageOutcome.class
