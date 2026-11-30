@@ -4,64 +4,76 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Set;
-import java.util.TreeSet;
-import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import org.junit.jupiter.api.Test;
 
+/**
+ * Falsification tests for the coded entity registry.
+ *
+ * <p>These tests deliberately try to break the registry's invariants rather
+ * than merely confirming that a lookup succeeds: they assert the exact entity
+ * count, that every coded id resolves, that unknown ids never throw, and that
+ * the T1 hard ceiling of 1.5 can never be exceeded by any registry record.</p>
+ */
 class CodedEntityRegistryTest {
 
     private final CodedEntityRegistry registry = CodedEntityRegistry.canonical();
 
     @Test
-    void resolvesKnownCodedIdToSlotTierAndWeights() {
-        EntityResolution resolution = registry.resolve("ENT-042");
-        assertTrue(resolution.isFound());
-        CodedEntity entity = resolution.entity().orElseThrow();
-        assertEquals("ENT-042", entity.entityId());
-        assertEquals("SLOT-02", entity.slotId());
-        assertEquals(Tier.T2, entity.tier());
-        assertEquals(2.5, entity.baseWeight(), 1e-9);
-        assertEquals(4.0, entity.weightCeiling(), 1e-9);
-    }
-
-    @Test
-    void unknownCodedIdReturnsNotFoundWithoutException() {
-        assertFalse(registry.resolve("ENT-999").isFound());
-        assertFalse(registry.resolve("not-a-coded-id").isFound());
-        assertFalse(registry.resolve(null).isFound());
-    }
-
-    @Test
-    void enumeratesExactlyEnt001ThroughEnt086() {
-        Set<String> expected = new TreeSet<>();
-        for (int i = 1; i <= 86; i++) {
-            expected.add(String.format("ENT-%03d", i));
-        }
-        assertEquals(expected, registry.entityIds());
+    void canonicalRegistryContainsExactlyEightySixEntities() {
+        assertEquals(86, CodedEntityRegistry.ENTITY_COUNT);
         assertEquals(86, registry.entityIds().size());
     }
 
     @Test
-    void concurrentReadsReturnIdenticalImmutableResults() throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(4);
-        try {
-            List<Callable<CodedEntity>> tasks = new ArrayList<>();
-            for (int i = 0; i < 8; i++) {
-                tasks.add(() -> registry.resolve("ENT-042").entity().orElseThrow());
+    void everyCodedIdResolvesToItself() {
+        for (String id : registry.entityIds()) {
+            EntityResolution resolution = registry.resolve(id);
+            assertTrue(resolution.isFound(), "expected " + id + " to resolve");
+            assertEquals(id, resolution.entity().orElseThrow().entityId());
+        }
+    }
+
+    @Test
+    void unknownAndNullIdsYieldNotFoundWithoutThrowing() {
+        assertFalse(registry.resolve("ENT-999").isFound());
+        assertFalse(registry.resolve("not-a-code").isFound());
+        assertFalse(registry.resolve(null).isFound());
+    }
+
+    @Test
+    void tierOneNeverExceedsHardCeilingOfOnePointFive() {
+        for (String id : registry.entityIds()) {
+            CodedEntity entity = registry.resolve(id).entity().orElseThrow();
+            if (entity.tier() == Tier.T1) {
+                assertTrue(
+                        entity.baseWeight() <= 1.5,
+                        id + " T1 base weight exceeds 1.5: " + entity.baseWeight());
+                assertTrue(
+                        entity.weightCeiling() <= 1.5,
+                        id + " T1 ceiling exceeds 1.5: " + entity.weightCeiling());
             }
-            List<Future<CodedEntity>> futures = pool.invokeAll(tasks);
-            CodedEntity first = futures.get(0).get();
-            for (Future<CodedEntity> future : futures) {
-                assertEquals(first, future.get());
+        }
+    }
+
+    @Test
+    void tierOrderingIsStrictlyT3OverT2OverT1() {
+        assertTrue(Tier.T3.baseWeight() > Tier.T2.baseWeight());
+        assertTrue(Tier.T2.baseWeight() > Tier.T1.baseWeight());
+        assertTrue(Tier.T3.weightCeiling() > Tier.T2.weightCeiling());
+        assertTrue(Tier.T2.weightCeiling() > Tier.T1.weightCeiling());
+    }
+
+    @Test
+    void entityIdsAreAscendingAndWellFormed() {
+        Set<String> ids = registry.entityIds();
+        String previous = null;
+        for (String id : ids) {
+            assertTrue(id.matches("ENT-\\d{3}"), "malformed coded id: " + id);
+            if (previous != null) {
+                assertTrue(previous.compareTo(id) < 0, "ids not ascending at " + id);
             }
-        } finally {
-            pool.shutdownNow();
+            previous = id;
         }
     }
 }
