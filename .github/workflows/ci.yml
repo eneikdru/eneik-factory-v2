@@ -1,25 +1,83 @@
 name: CI
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
   push:
-    branches:
-      - main
+    branches: ["**"]
+  pull_request:
+    branches: ["**"]
+
+env:
+  # Set to "false" to temporarily disable the anonymisation gate.
+  # Disabling it is permitted only as a short-lived incident mitigation and
+  # MUST produce an explicit unenforced-anonymisation warning in the run log.
+  ENTITY_LEAK_GUARD_ENABLED: "true"
 
 jobs:
-  backend-verification:
-    name: Backend Verification
+  entity-leak-guard:
+    name: Entity Leak Guard (blocking)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Guard enabled/disabled notice
+        run: |
+          if [ "${ENTITY_LEAK_GUARD_ENABLED}" != "true" ]; then
+            echo "::warning title=Anonymisation unenforced::ENTITY_LEAK_GUARD_ENABLED is not 'true'. The entity leak guard is DISABLED for this run; anonymisation is UNENFORCED. This is only acceptable as a temporary incident mitigation."
+          else
+            echo "Entity leak guard is ENABLED and blocking."
+          fi
+
+      - name: Run entity leak guard (blocking)
+        run: |
+          set -o pipefail
+          if [ "${ENTITY_LEAK_GUARD_ENABLED}" != "true" ]; then
+            echo "::warning title=Anonymisation unenforced::Skipping entity leak guard because ENTITY_LEAK_GUARD_ENABLED=${ENTITY_LEAK_GUARD_ENABLED}. Anonymisation is UNENFORCED for this run."
+            exit 0
+          fi
+          python scripts/entity_leak_guard.py --root . --blocked-hashes docs/factory-2.0/blocked_hashes.json --report entity-leak-guard-report.json | tee entity-leak-guard.log
+          echo "entity_leak_guard: scanned artifact count recorded in entity-leak-guard.log"
+
+      - name: Record guard result in run log
+        if: always()
+        run: |
+          echo "===== entity leak guard run log ====="
+          if [ -f entity-leak-guard.log ]; then
+            cat entity-leak-guard.log
+          else
+            echo "entity_leak_guard: no log produced (guard disabled or failed before scan)"
+          fi
+          echo "====================================="
+
+      - name: Upload guard report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: entity-leak-guard-report
+          path: |
+            entity-leak-guard-report.json
+            entity-leak-guard.log
+          if-no-files-found: warn
+
+  build:
+    name: Build and Test
+    runs-on: ubuntu-latest
+    needs: entity-leak-guard
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '21'
+          distribution: temurin
+          java-version: "21"
+          cache: maven
 
-      - name: Run Maven tests
-        run: mvn clean test
+      - name: Build and test
+        run: mvn -B --no-transfer-progress verify
