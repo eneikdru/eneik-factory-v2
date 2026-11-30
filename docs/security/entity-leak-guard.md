@@ -1,46 +1,31 @@
-# Blind SHA-256 Entity Leak Guard
+# Entity Leak Guard
 
-## Purpose
+The entity leak guard is a blind SHA-256 scanner. It never holds or prints a
+plaintext blocked name: the blocked set is a list of SHA-256 digests, and the
+scanner hashes candidate tokens from each artefact before comparing.
 
-Prevent real entity names from leaking into code, prompts, logs, or context.
-The guard is *blind*: it stores only salted SHA-256 digests of blocked names,
-so the guard itself cannot become the leak.
+## Surfaces covered
 
-## Usage
+A single implementation (`scripts/entity_leak_guard.py`) scans code, prompts,
+logs and context bundles. There is no per-surface copy.
 
-```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/entity_leak_guard.py src docs
-```
+## Gate contract
 
-Exit codes:
-
-| Code | Meaning |
-|------|---------|
-| 0 | Clean scan; prints `scanned N artifact(s), 0 leaks`. |
-| 1 | At least one blocked digest matched; prints `LEAK <path>:<line> digest=<sha256>`. |
-| 2 | Configuration or target error (missing salt, missing target, plaintext blocklist entry). |
-
-## Adding a blocked name
-
-Never commit the plaintext. Hash it locally and append the digest:
-
-```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/hash_entity_name.py "Some Name"
-```
-
-Paste the resulting 64-character hex digest into
-`tools/entity_leak_blocklist.json` under `digests`.
-
-## Salt handling
-
-The salt is a secret and is supplied via the `ENTITY_LEAK_GUARD_SALT`
-environment variable (or `--salt`). It is never committed. Without a salt the
-guard fails loudly with exit code 2 rather than silently passing.
+| Exit | Meaning |
+| ---- | ------- |
+| 0 | Clean tree. Report states files scanned and hashes compared. |
+| 1 | At least one blocked hash matched. Report lists path, line and hash prefix. |
+| 2 | Configuration or usage error. |
 
 ## Verification
 
-```bash
-python -m pytest tools/test_entity_leak_guard.py -q
 ```
+python3 scripts/entity_leak_guard.py .
+```
+
+On a clean tree the command exits 0 and prints
+`entity_leak_guard: clean files=<n> hashes_compared=<m>`.
+
+To prove detection, inject a token whose SHA-256 is in the blocked set into a
+temporary file and re-run; the guard exits 1 and prints
+`LEAK <path>:<line> hash=<prefix>` with no plaintext name.
