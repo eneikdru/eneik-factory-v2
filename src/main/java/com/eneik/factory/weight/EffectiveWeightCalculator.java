@@ -16,6 +16,27 @@ package com.eneik.factory.weight;
 public final class EffectiveWeightCalculator {
 
     /**
+     * Identifies which term decided the effective weight.
+     *
+     * <p>This is a rigid designation: {@link #PRODUCT} means the raw product
+     * {@code baseWeight * multiplier} was returned unchanged; {@link #CAP} means
+     * the tier ceiling clamped the product down.
+     */
+    public enum DecidingTerm {
+        PRODUCT,
+        CAP
+    }
+
+    /**
+     * The effective weight together with the term that decided it.
+     *
+     * @param weight       the clamped effective weight, never above the tier ceiling
+     * @param decidingTerm which term produced {@code weight}
+     */
+    public record EffectiveWeight(double weight, DecidingTerm decidingTerm) {
+    }
+
+    /**
      * Computes the effective weight for a tier and a multiplier.
      *
      * @param tier       the tier whose base weight and ceiling apply; must not be null
@@ -25,6 +46,19 @@ public final class EffectiveWeightCalculator {
      *                                   or the multiplier is negative
      */
     public double compute(Tier tier, Double multiplier) {
+        return computeWithReason(tier, multiplier).weight();
+    }
+
+    /**
+     * Computes the effective weight and reports which term decided it.
+     *
+     * @param tier       the tier whose base weight and ceiling apply; must not be null
+     * @param multiplier the positive multiplier; must not be null and must be &gt;= 0
+     * @return the clamped effective weight and its deciding term
+     * @throws WeightValidationException if the tier is null, the multiplier is null,
+     *                                   or the multiplier is negative
+     */
+    public EffectiveWeight computeWithReason(Tier tier, Double multiplier) {
         if (tier == null) {
             throw new WeightValidationException("tier", "tier must not be null");
         }
@@ -43,8 +77,8 @@ public final class EffectiveWeightCalculator {
 
         // A single clamp point: no caller can bypass the ceiling.
         if (raw > ceiling) {
-            return ceiling;
+            return new EffectiveWeight(ceiling, DecidingTerm.CAP);
         }
-        return raw;
+        return new EffectiveWeight(raw, DecidingTerm.PRODUCT);
     }
 }
