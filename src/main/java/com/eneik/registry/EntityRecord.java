@@ -3,38 +3,35 @@ package com.eneik.registry;
 import java.util.Objects;
 
 /**
- * Immutable registry record for a single coded entity.
+ * Immutable coded-entity record resolved by the registry.
  *
- * <p>Carries only coded identifiers and numeric weighting data. There is deliberately no field
- * for a personal or real name: the type itself makes such a leak unrepresentable.
+ * <p>Rigid designator: the only identity of a record is its coded id
+ * ({@code ENT-001..ENT-086}). There is deliberately no personal or real-name
+ * field on this type, so no downstream weighting or ranking code can obtain a
+ * real name from a resolved record.</p>
  */
 public final class EntityRecord {
 
-    private final String entityId;
-    private final String slotId;
+    private final String codedId;
+    private final String slot;
     private final Tier tier;
     private final double baseWeight;
     private final double effectiveWeight;
 
-    public EntityRecord(
-            String entityId,
-            String slotId,
-            Tier tier,
-            double baseWeight,
-            double effectiveWeight) {
-        this.entityId = Objects.requireNonNull(entityId, "entityId");
-        this.slotId = Objects.requireNonNull(slotId, "slotId");
+    public EntityRecord(String codedId, String slot, Tier tier, double baseWeight, double effectiveWeight) {
+        this.codedId = Objects.requireNonNull(codedId, "codedId");
+        this.slot = Objects.requireNonNull(slot, "slot");
         this.tier = Objects.requireNonNull(tier, "tier");
         this.baseWeight = baseWeight;
         this.effectiveWeight = effectiveWeight;
     }
 
-    public String entityId() {
-        return entityId;
+    public String codedId() {
+        return codedId;
     }
 
-    public String slotId() {
-        return slotId;
+    public String slot() {
+        return slot;
     }
 
     public Tier tier() {
@@ -60,19 +57,23 @@ public final class EntityRecord {
         EntityRecord that = (EntityRecord) other;
         return Double.compare(baseWeight, that.baseWeight) == 0
                 && Double.compare(effectiveWeight, that.effectiveWeight) == 0
-                && entityId.equals(that.entityId)
-                && slotId.equals(that.slotId)
+                && codedId.equals(that.codedId)
+                && slot.equals(that.slot)
                 && tier == that.tier;
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(entityId, slotId, tier, baseWeight, effectiveWeight);
+        return Objects.hash(codedId, slot, tier, baseWeight, effectiveWeight);
     }
 
     @Override
     public String toString() {
-        return "EntityRecord{entityId='" + entityId + "', slotId='" + slotId + "', tier=" + tier
-                + ", baseWeight=" + baseWeight + ", effectiveWeight=" + effectiveWeight + '}';
+        return "EntityRecord{codedId=" + codedId
+                + ", slot=" + slot
+                + ", tier=" + tier
+                + ", baseWeight=" + baseWeight
+                + ", effectiveWeight=" + effectiveWeight
+                + '}';
     }
 }

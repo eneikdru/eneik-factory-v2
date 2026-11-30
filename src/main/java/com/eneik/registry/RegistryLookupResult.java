@@ -4,10 +4,11 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Result of a registry lookup. Either a found record or an explicit not-found outcome.
+ * Result of a registry lookup. Either a resolved {@link EntityRecord} or an
+ * explicit not-found outcome for an unknown coded id.
  *
- * <p>An unknown coded id is a normal outcome, not an error: callers receive a not-found result
- * instead of an exception or a null dereference.
+ * <p>An unknown coded id is a normal, expected outcome and is represented as a
+ * not-found result rather than an exception or a null dereference.</p>
  */
 public final class RegistryLookupResult {
 
@@ -40,24 +41,9 @@ public final class RegistryLookupResult {
     }
 
     @Override
-    public boolean equals(Object other) {
-        if (this == other) {
-            return true;
-        }
-        if (!(other instanceof RegistryLookupResult)) {
-            return false;
-        }
-        RegistryLookupResult that = (RegistryLookupResult) other;
-        return requestedId.equals(that.requestedId) && Objects.equals(record, that.record);
-    }
-
-    @Override
-    public int hashCode() {
-        return Objects.hash(requestedId, record);
-    }
-
-    @Override
     public String toString() {
-        return "RegistryLookupResult{requestedId='" + requestedId + "', found=" + isFound() + '}';
+        return isFound()
+                ? "RegistryLookupResult{requestedId=" + requestedId + ", record=" + record + '}'
+                : "RegistryLookupResult{requestedId=" + requestedId + ", notFound}";
     }
 }
