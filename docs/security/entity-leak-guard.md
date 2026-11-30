@@ -1,46 +1,34 @@
-# Blind SHA-256 Entity Leak Guard
+# Entity Leak Guard
 
-## Purpose
+The entity leak guard is a blind SHA-256 scanner. It detects blocked names in
+scanned artefacts without ever holding or printing a real name.
 
-Prevent real entity names from leaking into code, prompts, logs, or context.
-The guard is *blind*: it stores only salted SHA-256 digests of blocked names,
-so the guard itself cannot become the leak.
+## How it works
 
-## Usage
+1. `docs/factory-2.0/blocked_hashes.json` stores only SHA-256 hex digests of
+   blocked names. Plaintext names are never committed.
+2. `scripts/entity_leak_guard.py` tokenises each line of every scanned file and
+   hashes each candidate token (and short multi-token windows) with SHA-256.
+3. A match is reported as `LEAK <path>:<line> hash=<prefix>` - file path, line
+   number and hash prefix only. The plaintext name is never reconstructed.
 
-```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/entity_leak_guard.py src docs
-```
+## Surfaces
 
-Exit codes:
+A single implementation covers all surfaces: `src`, `scripts`, `docs`,
+`frontend/src`, `logs` and `context-bundles`. There is no per-surface copy.
 
-| Code | Meaning |
-|------|---------|
-| 0 | Clean scan; prints `scanned N artifact(s), 0 leaks`. |
-| 1 | At least one blocked digest matched; prints `LEAK <path>:<line> digest=<sha256>`. |
-| 2 | Configuration or target error (missing salt, missing target, plaintext blocklist entry). |
+## Exit codes
 
-## Adding a blocked name
-
-Never commit the plaintext. Hash it locally and append the digest:
-
-```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/hash_entity_name.py "Some Name"
-```
-
-Paste the resulting 64-character hex digest into
-`tools/entity_leak_blocklist.json` under `digests`.
-
-## Salt handling
-
-The salt is a secret and is supplied via the `ENTITY_LEAK_GUARD_SALT`
-environment variable (or `--salt`). It is never committed. Without a salt the
-guard fails loudly with exit code 2 rather than silently passing.
+- `0` - clean tree; the report states how many files and hashes were compared.
+- `1` - at least one blocked hash matched (blocking).
+- `2` - configuration error (missing or malformed hash registry).
 
 ## Verification
 
-```bash
-python -m pytest tools/test_entity_leak_guard.py -q
 ```
+python3 scripts/entity_leak_guard.py
+```
+
+To prove the guard catches an injected blocked token, add the SHA-256 of a test
+string to the registry, place that string in a scanned file, and confirm the
+guard exits non-zero and prints only the path, line and hash prefix.
