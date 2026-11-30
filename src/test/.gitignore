@@ -1,0 +1,9 @@
+# Generated test artifacts - never commit these.
+target/
+build/
+*.class
+*.log
+surefire-reports/
+failsafe-reports/
+coverage/
+*.exec
