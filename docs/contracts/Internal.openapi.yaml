@@ -1,0 +1,182 @@
+openapi: 3.0.3
+info:
+  title: Eneik Factory Internal Read API
+  version: 1.0.0
+  description: |
+    Shared read contract for the operator UI and backend of the effective-weights
+    read model. This document is the single source of truth both BARCAN-TAG-02
+    (backend) and BARCAN-TAG-11 (frontend) build against; it is a specification,
+    not an implementation.
+
+    Ontology invariant: every entity is identified only by its coded id
+    (ENT-001..ENT-086) and slot (SLOT-00..SLOT-12). No field in this contract
+    requires or exposes a real entity name.
+
+    Versioning policy: any breaking change (removed field, changed type, changed
+    semantics, removed endpoint) MUST be published under a new versioned path
+    (e.g. /internal/v2/weights) rather than edited in place. Additive, optional
+    fields may be introduced on the current path.
+  contact:
+    name: Eneik Factory API Contract
+  license:
+    name: Proprietary
+servers:
+  - url: /
+    description: Same-origin internal API
+paths:
+  /internal/weights:
+    get:
+      operationId: listEffectiveWeights
+      summary: List effective weights for coded entities
+      description: |
+        Returns the effective-weight read model. Each item carries the coded
+        entity id, slot, tier, base weight, max weight and effective weight.
+        When the optional `tier` query parameter is supplied, only entities of
+        that tier are returned.
+      tags:
+        - weights
+      parameters:
+        - name: tier
+          in: query
+          required: false
+          description: |
+            Filter by tier. One of T1, T2, T3. Unknown values yield 400
+            `UNKNOWN_TIER`.
+          schema:
+            $ref: '#/components/schemas/Tier'
+        - name: multiplier
+          in: query
+          required: false
+          description: |
+            Optional multiplier applied to base weight when computing the
+            effective weight. Must be a finite number greater than 0 and less
+            than or equal to 10. Invalid values yield 400 `INVALID_MULTIPLIER`.
+          schema:
+            type: number
+            format: double
+            minimum: 0
+            exclusiveMinimum: true
+            maximum: 10
+      responses:
+        '200':
+          description: A list of effective-weight entries.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WeightedEntityView'
+              examples:
+                default:
+                  value:
+                    - entityId: ENT-001
+                      slot: SLOT-00
+                      tier: T3
+                      baseWeight: 5.0
+                      maxWeight: 8.0
+                      effectiveWeight: 5.0
+                    - entityId: ENT-042
+                      slot: SLOT-07
+                      tier: T2
+                      baseWeight: 2.5
+                      maxWeight: 4.0
+                      effectiveWeight: 2.5
+        '400':
+          description: |
+            Invalid request. Returned for an unknown tier (`UNKNOWN_TIER`) or an
+            invalid multiplier (`INVALID_MULTIPLIER`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                unknownTier:
+                  value:
+                    code: UNKNOWN_TIER
+                    message: Unknown tier 'T9'
+                invalidMultiplier:
+                  value:
+                    code: INVALID_MULTIPLIER
+                    message: Multiplier must be greater than 0 and at most 10
+        '503':
+          description: |
+            The weight datastore is unavailable (`DATASTORE_UNAVAILABLE`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                datastoreUnavailable:
+                  value:
+                    code: DATASTORE_UNAVAILABLE
+                    message: Weight datastore is unavailable
+components:
+  schemas:
+    Tier:
+      type: string
+      description: |
+        Weight tier. T3 (modern) has decisive priority over T2 (transitional)
+        and T1 (classical floor).
+      enum:
+        - T1
+        - T2
+        - T3
+    WeightedEntityView:
+      type: object
+      description: |
+        A single effective-weight entry for a coded entity. Contains no real
+        entity name; identification is by coded id and slot only.
+      required:
+        - entityId
+        - slot
+        - tier
+        - baseWeight
+        - maxWeight
+        - effectiveWeight
+      additionalProperties: false
+      properties:
+        entityId:
+          type: string
+          description: Coded entity identifier (ENT-001..ENT-086).
+          pattern: '^ENT-[0-9]{3}$'
+          example: ENT-001
+        slot:
+          type: string
+          description: Ontology slot identifier (SLOT-00..SLOT-12).
+          pattern: '^SLOT-[0-9]{2}$'
+          example: SLOT-00
+        tier:
+          $ref: '#/components/schemas/Tier'
+        baseWeight:
+          type: number
+          format: double
+          description: Base weight for the tier (T1=1.0, T2=2.5, T3=5.0).
+          example: 5.0
+        maxWeight:
+          type: number
+          format: double
+          description: Hard ceiling for the tier (T1=1.5, T2=4.0, T3=8.0).
+          example: 8.0
+        effectiveWeight:
+          type: number
+          format: double
+          description: |
+            Computed effective weight, bounded by [baseWeight, maxWeight].
+          example: 5.0
+    ErrorResponse:
+      type: object
+      required:
+        - code
+        - message
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable error code.
+          enum:
+            - UNKNOWN_TIER
+            - INVALID_MULTIPLIER
+            - DATASTORE_UNAVAILABLE
+        message:
+          type: string
+          description: Human-readable error message (no real entity names).
