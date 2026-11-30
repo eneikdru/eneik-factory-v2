@@ -1,46 +1,40 @@
-# Blind SHA-256 Entity Leak Guard
+# Entity Leak Guard
 
-## Purpose
+The entity leak guard (`scripts/entity_leak_guard.py`) is the anonymisation
+control for Factory 2.0. All 86 ontological entities are coded as
+`ENT-001..ENT-086`; real names must never appear in code, prompts, logs or
+context. The guard compares artifacts against a blind SHA-256 blocklist
+(`docs/factory-2.0/blocked_hashes.json`) and fails when a blocked token is
+found.
 
-Prevent real entity names from leaking into code, prompts, logs, or context.
-The guard is *blind*: it stores only salted SHA-256 digests of blocked names,
-so the guard itself cannot become the leak.
+## Enforcement points
 
-## Usage
+| Point | Command | Behaviour on failure |
+|-------|---------|----------------------|
+| CI (pre-PR audit) | `python3 scripts/entity_leak_guard.py --root . --blocked docs/factory-2.0/blocked_hashes.json` | Job fails; the `build` job depends on it, so no pull request can be green. |
+| Local verification | `./scripts/verify.sh` | Runner aborts with a non-zero exit code before the build stage. |
 
-```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/entity_leak_guard.py src docs
+## Local verification runner
+
+`scripts/verify.sh` runs the mandatory stages in order:
+
+1. **entity leak guard** (blocking)
+2. **maven build and test** (`mvn -B verify`)
+
+On success the guard result is recorded in the run log together with the count
+of scanned artifacts, for example:
+
+```
+[verify] entity leak guard PASSED - scanned artifacts: 142
 ```
 
-Exit codes:
+## Disabling the guard
 
-| Code | Meaning |
-|------|---------|
-| 0 | Clean scan; prints `scanned N artifact(s), 0 leaks`. |
-| 1 | At least one blocked digest matched; prints `LEAK <path>:<line> digest=<sha256>`. |
-| 2 | Configuration or target error (missing salt, missing target, plaintext blocklist entry). |
+For local debugging only, the guard stage can be skipped:
 
-## Adding a blocked name
-
-Never commit the plaintext. Hash it locally and append the digest:
-
-```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/hash_entity_name.py "Some Name"
+```
+ENEIK_LEAK_GUARD_ENABLED=false ./scripts/verify.sh
 ```
 
-Paste the resulting 64-character hex digest into
-`tools/entity_leak_blocklist.json` under `digests`.
-
-## Salt handling
-
-The salt is a secret and is supplied via the `ENTITY_LEAK_GUARD_SALT`
-environment variable (or `--salt`). It is never committed. Without a salt the
-guard fails loudly with exit code 2 rather than silently passing.
-
-## Verification
-
-```bash
-python -m pytest tools/test_entity_leak_guard.py -q
-```
+The runner then prints an explicit warning that anonymisation is unenforced.
+This switch is never set in CI; the CI job always runs the guard.
