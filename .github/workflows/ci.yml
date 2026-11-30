@@ -8,6 +8,25 @@ on:
       - main
 
 jobs:
+  entity-leak-guard:
+    name: Entity Leak Guard (blocking)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run blocking PR audit gate
+        run: python scripts/audit_pr.py
+      - name: Upload guard report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: entity-leak-guard-report
+          path: build/reports/entity-leak-guard.json
+          if-no-files-found: warn
   backend-verification:
     name: Backend Verification
     runs-on: ubuntu-latest
