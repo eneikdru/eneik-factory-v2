@@ -1,0 +1,129 @@
+openapi: 3.0.3
+info:
+  title: Retrieval Inspection API
+  version: 1.0.0
+  description: >
+    Read-only inspection endpoints for a run's ranked retrieval slots and for
+    run history. All endpoints require authentication; unauthenticated callers
+    are rejected before any run data is read.
+paths:
+  /api/inspector/runs/{runId}/ranked-slots:
+    get:
+      operationId: getRankedSlots
+      summary: Fetch a run's ranked retrieval slots
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Ranked slots for the run
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunRankedSlotsResponse'
+        '401':
+          description: Caller is not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Run does not exist
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/inspector/runs:
+    get:
+      operationId: listRuns
+      summary: List recent runs with a stable sort
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 20
+      responses:
+        '200':
+          description: Runs ordered by createdAt DESC, then runId DESC
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunHistoryResponse'
+        '400':
+          description: Invalid limit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Caller is not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  schemas:
+    RankedSlotView:
+      type: object
+      required: [rank, entityCode, slotCode, tier, baseWeight, effectiveWeight]
+      properties:
+        rank:
+          type: integer
+        entityCode:
+          type: string
+        slotCode:
+          type: string
+        tier:
+          type: string
+        baseWeight:
+          type: number
+          format: double
+        effectiveWeight:
+          type: number
+          format: double
+    RunRankedSlotsResponse:
+      type: object
+      required: [runId, tieBreakDescription, slots]
+      properties:
+        runId:
+          type: string
+        tieBreakDescription:
+          type: string
+        slots:
+          type: array
+          items:
+            $ref: '#/components/schemas/RankedSlotView'
+    RunSummaryView:
+      type: object
+      required: [runId, status, createdAt]
+      properties:
+        runId:
+          type: string
+        status:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    RunHistoryResponse:
+      type: object
+      required: [runs]
+      properties:
+        runs:
+          type: array
+          items:
+            $ref: '#/components/schemas/RunSummaryView'
+    ErrorResponse:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
