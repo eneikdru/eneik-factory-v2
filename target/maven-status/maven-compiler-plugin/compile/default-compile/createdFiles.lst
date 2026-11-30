@@ -1,0 +1,8 @@
+com/eneik/factory/data/RunStageTransitionRepository.class
+com/eneik/factory/data/RunState$Status.class
+com/eneik/factory/data/RunStageTransition$Outcome.class
+com/eneik/factory/data/DuplicateStageException.class
+com/eneik/factory/data/RunState.class
+com/eneik/factory/data/RunHistoryService.class
+com/eneik/factory/data/RunStageTransition.class
+com/eneik/factory/data/InMemoryRunStageTransitionRepository.class
