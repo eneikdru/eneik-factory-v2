@@ -7,37 +7,64 @@
   <link rel="stylesheet" href="./inspector.css" />
 </head>
 <body>
-  <header class="page-header">
-    <h1>Weight Inspector</h1>
-    <p class="subtitle">Tier hierarchy and computed effective weights</p>
+  <a class="skip-link" href="#inspector-main">Skip to inspector content</a>
+
+  <header class="app-header">
+    <h1 class="app-title">Weight Inspector</h1>
+    <p class="app-subtitle">Tier hierarchy and computed effective weights</p>
   </header>
 
-  <main>
-    <form class="controls" id="filter-form" role="search" aria-label="Filter entities">
-      <label for="tier-filter">Tier</label>
-      <select id="tier-filter" name="tier">
-        <option value="all">All tiers</option>
-        <option value="T3">T3</option>
-        <option value="T2">T2</option>
-        <option value="T1">T1</option>
-      </select>
-      <button type="submit" class="btn">Apply</button>
+  <main id="inspector-main" class="app-main" tabindex="-1">
+    <form class="controls" id="inspector-controls" novalidate>
+      <div class="control">
+        <label class="control-label" for="tier-filter">Filter by tier</label>
+        <select class="control-input" id="tier-filter" name="tier">
+          <option value="all" selected>All tiers</option>
+          <option value="T3">T3 only</option>
+          <option value="T2">T2 only</option>
+          <option value="T1">T1 only</option>
+        </select>
+      </div>
+
+      <div class="control">
+        <label class="control-label" for="entity-search">Search entities</label>
+        <input
+          class="control-input"
+          id="entity-search"
+          name="q"
+          type="search"
+          autocomplete="off"
+          placeholder="e.g. ENT-001"
+        />
+      </div>
+
+      <div class="control control-actions">
+        <button class="btn btn-primary" id="refresh-button" type="submit">Refresh</button>
+      </div>
     </form>
 
-    <div id="status" class="status" role="status" aria-live="polite"></div>
+    <section
+      class="status-region"
+      id="status-region"
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+    ></section>
 
-    <div id="error" class="error" role="alert" hidden>
-      <p id="error-message">Could not load weights.</p>
-      <button type="button" id="retry" class="btn">Retry</button>
-    </div>
+    <section class="error-region" id="error-region" role="alert" hidden>
+      <p class="error-message" id="error-message"></p>
+      <button class="btn btn-secondary" id="retry-button" type="button">Retry</button>
+    </section>
 
-    <div id="progress" class="progress" hidden aria-hidden="true">
-      <div class="progress-bar"></div>
-    </div>
+    <section class="skeleton" id="skeleton" aria-hidden="true" hidden>
+      <div class="skeleton-row"></div>
+      <div class="skeleton-row"></div>
+      <div class="skeleton-row"></div>
+    </section>
 
-    <section id="tiers" class="tiers" aria-label="Tier hierarchy"></section>
+    <section class="tiers" id="tiers" aria-label="Tier hierarchy"></section>
   </main>
 
-  <script src="./inspector.js"></script>
+  <script src="./inspector.js" defer></script>
 </body>
 </html>
