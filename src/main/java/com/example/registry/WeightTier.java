@@ -4,10 +4,8 @@ import java.math.BigDecimal;
 import java.util.Objects;
 
 /**
- * A weight tier as stored in the {@code weight_tier} table.
- *
- * <p>The numeric base/max values are never hard-coded here: they are read from the
- * single tier table at startup. This type only carries the values it was given.
+ * A single tier row from the weight_tier table. The numeric base/max weights
+ * are stored in the database and loaded here; they are not duplicated in code.
  */
 public final class WeightTier {
 
@@ -35,21 +33,14 @@ public final class WeightTier {
 
     /**
      * Effective weight for a runtime multiplier, clamped to the tier ceiling.
-     *
-     * @param runtimeMultiplier non-negative multiplier applied to the base weight
-     * @return {@code min(maxWeight, baseWeight * runtimeMultiplier)}
+     * T1 can never exceed its max (1.5) under any multiplier.
      */
     public BigDecimal effectiveWeight(BigDecimal runtimeMultiplier) {
         Objects.requireNonNull(runtimeMultiplier, "runtimeMultiplier");
         if (runtimeMultiplier.signum() < 0) {
-            throw new IllegalArgumentException("runtimeMultiplier must not be negative");
+            throw new IllegalArgumentException("runtimeMultiplier must be non-negative");
         }
         BigDecimal scaled = baseWeight.multiply(runtimeMultiplier);
         return scaled.compareTo(maxWeight) > 0 ? maxWeight : scaled;
-    }
-
-    @Override
-    public String toString() {
-        return "WeightTier{" + tierCode + ", base=" + baseWeight + ", max=" + maxWeight + '}';
     }
 }
