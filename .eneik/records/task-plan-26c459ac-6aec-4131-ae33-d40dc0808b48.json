@@ -1,0 +1,104 @@
+{
+  "epics": [
+    {
+      "existingEpicId": null,
+      "title": "Restore main branch CI green via falsification harness for failing telemetry and internal service tests",
+      "jtbd": "When the factory's main branch CI is red because TelemetryMetricsServiceTest and InternalServiceTest fail, I want a targeted falsification harness that reproduces the failures, repairs the test assertions and the underlying services, and proves the fix in Docker Maven, so that main branch CI is green again and the team can trust the build signal instead of ignoring it.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complicated",
+      "sixSigmaMetric": "Main branch CI pass rate restored to 100% over 10 consecutive Docker Maven runs, with zero failing tests in the affected modules",
+      "tocConstraintRef": "Red main branch blocks all downstream merges and releases; the failing test suite is the current delivery bottleneck",
+      "sourceIndex": 0,
+      "requirements": [
+        "R1: Reproduce the failures of TelemetryMetricsServiceTest and InternalServiceTest deterministically in a targeted falsification harness before changing any production code",
+        "R2: Repair the failing test assertions so they express the intended contract rather than the current buggy behaviour, without weakening coverage",
+        "R3: Repair the underlying services (TelemetryMetricsService, InternalService) where the tests reveal a genuine production defect, keeping the existing data model, API and UI untouched",
+        "R4: Verify the repaired suite passes cleanly in Docker Maven (full test run, not only the two affected classes) and confirm main branch CI returns to green",
+        "R5: Confirm the fix introduces no new schema, API contract or UI slice, and no regression in previously passing tests"
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Build falsification harness and repair failing telemetry/internal service tests and services",
+          "roleTag": "BARCAN-TAG-02",
+          "jtbd": "When implementing the CI repair for this epic, I want a targeted harness that reproduces each failing assertion and a minimal patch to the tests and services, so that the existing telemetry and internal service behaviour is correct and the suite is green without adding new layers.",
+          "acceptanceCriteria": "Given the current main branch, When the targeted falsification harness runs TelemetryMetricsServiceTest and InternalServiceTest, Then both failures are reproduced deterministically with a captured root cause per failure.\nGiven a reproduced failure caused by a wrong assertion, When the assertion is corrected to the intended contract, Then the test passes and still fails if the underlying behaviour regresses.\nGiven a reproduced failure caused by a genuine service defect, When TelemetryMetricsService or InternalService is patched, Then the affected test passes and no existing passing test breaks.\nGiven the patched code, When the full Docker Maven test run executes, Then the build is green with zero failures and no new schema, API or UI files are introduced.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Failing assertions and service defects in the telemetry/internal modules block the whole CI pipeline",
+          "sixSigmaMetric": "Both target test classes pass in 100% of 10 consecutive local Docker Maven runs",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R2", "R3", "R5"]
+        },
+        {
+          "title": "Verify CI restoration across the full test pyramid in Docker Maven",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When verifying the CI repair for this epic, I want unit-level confirmation of the repaired assertions and an integration-level full-suite Docker Maven run, so that the epic's outcome of a trustworthy green main branch is proven rather than assumed.",
+          "acceptanceCriteria": "Given the repaired test classes, When the unit test layer runs, Then TelemetryMetricsServiceTest and InternalServiceTest pass and each repaired assertion fails when its guarded behaviour is intentionally broken.\nGiven the full repository, When the integration layer runs the complete Docker Maven test suite, Then all tests pass with zero failures and zero errors.\nGiven the CI workflow configuration, When the pipeline runs on the repaired branch, Then the main branch CI status is green and the previously failing jobs succeed.\nGiven the repaired branch, When the diff is inspected, Then it contains only test and service repairs with no new schema, API contract or UI changes.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Unverified fixes risk a second red build; full-suite verification is the gate on restoring CI",
+          "sixSigmaMetric": "Zero test failures and zero errors in the full Docker Maven suite across 10 consecutive runs",
+          "hasUi": false,
+          "requirementRefs": ["R4", "R5"]
+        }
+      ]
+    },
+    {
+      "existingEpicId": null,
+      "title": "Measure CI health and defect-repair effectiveness for the factory delivery pipeline",
+      "jtbd": "When the factory ships changes to its own production pipeline, I want to measure whether main branch CI stays green and whether defects are repaired without regressions, so that the operator can tell the delivery process is actually working instead of discovering breakage downstream.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complicated",
+      "sixSigmaMetric": "Main branch CI green rate and mean time to restore a red build, tracked per week with a target of at least 95% green and under one day to restore",
+      "tocConstraintRef": "Without a CI health signal the delivery pipeline's real bottleneck (unstable builds) stays invisible and recurs",
+      "sourceIndex": 0,
+      "requirements": [
+        "R1: State the goal explicitly: the client's outcome is a trustworthy, continuously green main branch that does not block delivery",
+        "R2: Answer the question 'is main branch CI green right now and over time?' with a metric recording build status per run and the weekly green rate",
+        "R3: Answer the question 'when CI goes red, how fast is it restored?' with a metric recording time from first red build to green restoration",
+        "R4: Answer the question 'do repairs introduce regressions?' with a metric counting tests that flip from passing to failing after a repair commit",
+        "R5: Persist these measurements in a committed evidence record so the operator can audit CI health history without a dashboard nobody reads"
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Define CI health goal, questions and metric set as a committed measurement record",
+          "roleTag": "BARCAN-TAG-09",
+          "jtbd": "When implementing measurement for this epic, I want a written Goal-Question-Metric decision record tying each CI metric to the stated questions, so that only metrics answering the client's outcome are built.",
+          "acceptanceCriteria": "Given the epic's goal of a trustworthy green main branch, When the measurement record is written, Then it states the goal and the three questions (current/trending green status, restoration time, regression rate) explicitly.\nGiven the three questions, When the metric set is defined, Then every metric maps to exactly one question and no metric without a question is included.\nGiven the committed record, When reviewed, Then it names the data source for each metric (CI run results and test outcomes) and the retention expectation.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Undefined measurement lets the CI instability recur unobserved",
+          "sixSigmaMetric": "100% of defined metrics traceable to a stated question in the record",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R2", "R3", "R4"]
+        },
+        {
+          "title": "Emit and persist CI health and repair-effectiveness measurements",
+          "roleTag": "BARCAN-TAG-05",
+          "jtbd": "When implementing measurement for this epic, I want the CI workflow to emit build status, restoration time and regression counts into a committed evidence record, so that the operator can audit CI health over time.",
+          "acceptanceCriteria": "Given a CI run, When the workflow completes, Then it records build status, timestamp and the set of failing tests into the evidence record.\nGiven a red build followed by a green build, When the restoration is recorded, Then the elapsed restoration time is computed and stored.\nGiven a repair commit, When the next run completes, Then any test that flipped from passing to failing is counted as a regression in the record.\nGiven the evidence record, When the operator inspects it, Then the weekly green rate and mean restoration time are readable without external tooling.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "CI health data must be captured at the pipeline itself, the only place it exists",
+          "sixSigmaMetric": "Evidence record updated on 100% of CI runs with zero missing status entries",
+          "hasUi": false,
+          "requirementRefs": ["R2", "R3", "R4", "R5"]
+        },
+        {
+          "title": "Verify measurement correctness for CI health metrics",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When verifying measurement for this epic, I want unit checks of the metric computations and an integration check of the pipeline emission, so that the CI health numbers the operator reads are correct.",
+          "acceptanceCriteria": "Given synthetic run histories, When the green-rate and restoration-time computations run, Then they produce the expected values for known inputs.\nGiven a simulated red-then-green sequence, When the pipeline emission runs, Then the evidence record contains the correct restoration time and regression count.\nGiven a run with no failures, When the record is written, Then no regression is falsely counted.",
+          "leanValue": "essential",
+          "cynefinDomain": "clear",
+          "tocConstraintRef": "Incorrect metrics would mislead the operator about CI health",
+          "sixSigmaMetric": "Metric computation tests pass with 100% branch coverage of the green-rate and restoration-time logic",
+          "hasUi": false,
+          "requirementRefs": ["R2", "R3", "R4", "R5"]
+        }
+      ]
+    }
+  ]
+}
