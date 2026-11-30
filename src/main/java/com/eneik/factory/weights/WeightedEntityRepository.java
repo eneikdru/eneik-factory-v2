@@ -3,18 +3,19 @@ package com.eneik.factory.weights;
 import java.util.List;
 
 /**
- * Read-only source of weighted entities for the operator read model.
+ * Read-only access to stored weighted entities.
  *
- * <p>Deliberately a narrow port rather than a full persistence abstraction: the
- * read model only needs to fetch the current entities of one tier. Implementations
- * are expected to push the tier filter down to the store so that the read model
- * never loads the whole registry or its history.</p>
+ * <p>Implementations must answer {@link #findByTier(Tier)} with a bounded, tier-indexed
+ * query that does not load full history rows. The read model relies on this to satisfy
+ * the "large registry" acceptance criterion.
  */
 public interface WeightedEntityRepository {
 
     /**
-     * Returns the current entities of the given tier. Never null; an empty list
-     * means the tier currently has no entities.
+     * Returns the current weighted entities for a single tier.
+     *
+     * @param tier the tier to query; never null
+     * @return the entities in that tier; empty when the tier holds none
      */
     List<WeightedEntity> findByTier(Tier tier);
 }

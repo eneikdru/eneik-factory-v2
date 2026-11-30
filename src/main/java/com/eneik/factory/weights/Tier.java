@@ -1,50 +1,60 @@
 package com.eneik.factory.weights;
 
 /**
- * The three-tier weight hierarchy.
+ * The three-tier weight hierarchy (rigid designators, BARCAN-TAG-02).
  *
- * <p>Rigid designator (BARCAN-TAG-02): each constant fixes one meaning for the
- * whole system. T3 (modern entities) outranks T2 (transitional) which outranks
- * T1 (classical floor). Base weights and hard ceilings are part of the
- * contract and must not be redefined elsewhere.</p>
+ * <p>One identifier, one meaning across the whole system:
+ * <ul>
+ *   <li>{@link #T1} — classical floor, base weight 1.0, hard ceiling 1.5</li>
+ *   <li>{@link #T2} — transitional layer, base weight 2.5, ceiling 4.0</li>
+ *   <li>{@link #T3} — modern entities, base weight 5.0, ceiling 8.0</li>
+ * </ul>
  */
 public enum Tier {
 
-    T1(1.0d, 1.5d),
-    T2(2.5d, 4.0d),
-    T3(5.0d, 8.0d);
+    T1("T1", 1.0d, 1.5d),
+    T2("T2", 2.5d, 4.0d),
+    T3("T3", 5.0d, 8.0d);
 
+    private final String code;
     private final double baseWeight;
-    private final double ceiling;
+    private final double ceilingWeight;
 
-    Tier(double baseWeight, double ceiling) {
+    Tier(String code, double baseWeight, double ceilingWeight) {
+        this.code = code;
         this.baseWeight = baseWeight;
-        this.ceiling = ceiling;
+        this.ceilingWeight = ceilingWeight;
+    }
+
+    public String code() {
+        return code;
     }
 
     public double baseWeight() {
         return baseWeight;
     }
 
-    public double ceiling() {
-        return ceiling;
+    public double ceilingWeight() {
+        return ceilingWeight;
     }
 
     /**
-     * Resolves a tier from its wire name. Case-insensitive on input, but the
-     * canonical name is the enum constant name.
+     * Resolves a raw tier designator to its enum constant.
      *
-     * @throws UnknownTierException when the name does not designate a tier
+     * @param code raw designator (case-insensitive, surrounding whitespace tolerated)
+     * @return the matching tier
+     * @throws UnknownTierException when the designator is null, blank, or not a known tier
      */
-    public static Tier fromWireName(String wireName) {
-        if (wireName == null || wireName.isBlank()) {
-            throw new UnknownTierException(String.valueOf(wireName));
+    public static Tier fromCode(String code) {
+        if (code == null || code.trim().isEmpty()) {
+            throw new UnknownTierException(code);
         }
+        String normalized = code.trim().toUpperCase(java.util.Locale.ROOT);
         for (Tier tier : values()) {
-            if (tier.name().equalsIgnoreCase(wireName.trim())) {
+            if (tier.code.equals(normalized)) {
                 return tier;
             }
         }
-        throw new UnknownTierException(wireName);
+        throw new UnknownTierException(code);
     }
 }

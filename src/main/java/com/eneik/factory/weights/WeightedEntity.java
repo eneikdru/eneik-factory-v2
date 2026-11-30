@@ -1,33 +1,31 @@
 package com.eneik.factory.weights;
 
-import java.util.Objects;
-
 /**
- * A single entity as seen by the weight read model.
+ * A stored entity as seen by the operator weight read model.
  *
- * <p>Only the fields the read model needs are carried here; the read model must
- * not depend on the full entity aggregate.</p>
+ * <p>Carries only what the read model needs: the rigid entity code, its tier, and the
+ * computed effective weight. No history rows are loaded.
  */
 public final class WeightedEntity {
 
-    private final String entityId;
+    private final String entityCode;
     private final Tier tier;
     private final double effectiveWeight;
 
-    public WeightedEntity(String entityId, Tier tier, double effectiveWeight) {
-        this.entityId = Objects.requireNonNull(entityId, "entityId");
-        this.tier = Objects.requireNonNull(tier, "tier");
-        if (Double.isNaN(effectiveWeight) || Double.isInfinite(effectiveWeight)) {
-            throw new IllegalArgumentException("effectiveWeight must be finite: " + effectiveWeight);
+    public WeightedEntity(String entityCode, Tier tier, double effectiveWeight) {
+        if (entityCode == null || entityCode.trim().isEmpty()) {
+            throw new IllegalArgumentException("entityCode must not be blank");
         }
-        if (effectiveWeight < 0.0d) {
-            throw new IllegalArgumentException("effectiveWeight must be non-negative: " + effectiveWeight);
+        if (tier == null) {
+            throw new IllegalArgumentException("tier must not be null");
         }
+        this.entityCode = entityCode;
+        this.tier = tier;
         this.effectiveWeight = effectiveWeight;
     }
 
-    public String entityId() {
-        return entityId;
+    public String entityCode() {
+        return entityCode;
     }
 
     public Tier tier() {
@@ -36,30 +34,5 @@ public final class WeightedEntity {
 
     public double effectiveWeight() {
         return effectiveWeight;
-    }
-
-    @Override
-    public boolean equals(Object other) {
-        if (this == other) {
-            return true;
-        }
-        if (!(other instanceof WeightedEntity)) {
-            return false;
-        }
-        WeightedEntity that = (WeightedEntity) other;
-        return entityId.equals(that.entityId)
-                && tier == that.tier
-                && Double.compare(effectiveWeight, that.effectiveWeight) == 0;
-    }
-
-    @Override
-    public int hashCode() {
-        return Objects.hash(entityId, tier, effectiveWeight);
-    }
-
-    @Override
-    public String toString() {
-        return "WeightedEntity{entityId='" + entityId + "', tier=" + tier
-                + ", effectiveWeight=" + effectiveWeight + '}';
     }
 }
