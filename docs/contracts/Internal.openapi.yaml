@@ -1,0 +1,239 @@
+openapi: 3.0.3
+info:
+  title: Internal Operator Run-Status Contract
+  version: 1.0.0
+  description: |
+    Shared, machine-readable contract for operator-facing run-status surfaces.
+    Backend (BARCAN-TAG-02) and frontend (BARCAN-TAG-11) build against this
+    document in parallel. It is a specification, not an implementation.
+
+    Design notes:
+    - A status poll returns a cheap snapshot with a monotonic `version`
+      instead of full transition history. Consumers detect change by
+      comparing `version` values, not by diffing payloads.
+    - No field exposes internal worker implementation details (worker
+      identity, pool internals, scheduling strategy). Only operator-visible
+      run and stage state is described.
+    - All timestamps are RFC 3339 UTC strings.
+servers:
+  - url: /
+    description: Same-origin operator surface
+paths:
+  /api/runs/{runId}/status:
+    get:
+      operationId: getRunStatus
+      summary: Get the current status snapshot of a run
+      description: |
+        Returns a cheap snapshot of the run's current state. When no
+        transition has occurred since the caller's last poll, the response
+        is identical except that `version` is unchanged; callers should
+        treat an unchanged `version` as "no change" and avoid re-rendering.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          description: Opaque run identifier.
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: Current run-status snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatusSnapshot'
+        '404':
+          description: Unknown run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: RUN_NOT_FOUND
+                message: No run exists for the given identifier.
+        '503':
+          description: Datastore unavailable; status cannot be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: DATASTORE_UNAVAILABLE
+                message: Run-status datastore is temporarily unavailable.
+  /api/runs/{runId}/transitions:
+    post:
+      operationId: requestRunTransition
+      summary: Request a run state transition
+      description: |
+        Requests a transition of the run to a target stage/status. The
+        server enforces the run state machine; an illegal transition is
+        rejected with 409 and the run is left unchanged.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          description: Opaque run identifier.
+          schema:
+            type: string
+            minLength: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransitionRequest'
+      responses:
+        '200':
+          description: Transition accepted; returns the updated snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatusSnapshot'
+        '404':
+          description: Unknown run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: RUN_NOT_FOUND
+                message: No run exists for the given identifier.
+        '409':
+          description: Illegal transition for the run's current state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: ILLEGAL_TRANSITION
+                message: The requested transition is not allowed from the current state.
+        '503':
+          description: Datastore unavailable; transition cannot be applied.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: DATASTORE_UNAVAILABLE
+                message: Run-status datastore is temporarily unavailable.
+components:
+  schemas:
+    RunStatusSnapshot:
+      type: object
+      description: |
+        Cheap, operator-visible snapshot of a run. Carries a monotonic
+        `version` so pollers can detect change without full history.
+      required:
+        - runId
+        - version
+        - status
+        - currentStage
+        - lastCompletedStage
+        - attemptCounts
+        - updatedAt
+      properties:
+        runId:
+          type: string
+          description: Opaque run identifier.
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Monotonic version of this snapshot. Increases by at least one on
+            every accepted transition. Unchanged version means no transition
+            has occurred since the caller's previous poll.
+        status:
+          $ref: '#/components/schemas/RunStatus'
+        currentStage:
+          type: string
+          nullable: true
+          description: |
+            Identifier of the stage currently in progress, or null when the
+            run is not executing a stage.
+        lastCompletedStage:
+          type: string
+          nullable: true
+          description: |
+            Identifier of the most recently completed stage, or null when no
+            stage has completed yet.
+        attemptCounts:
+          $ref: '#/components/schemas/AttemptCounts'
+        failureReason:
+          type: string
+          nullable: true
+          description: |
+            Human-readable failure reason when the run has failed; null
+            otherwise.
+        updatedAt:
+          type: string
+          format: date-time
+          description: Timestamp of the last accepted transition.
+    RunStatus:
+      type: string
+      description: Operator-visible lifecycle state of a run.
+      enum:
+        - PENDING
+        - RUNNING
+        - SUCCEEDED
+        - FAILED
+        - CANCELLED
+    AttemptCounts:
+      type: object
+      description: |
+        Attempt counters for the run. `total` is the sum of attempts across
+        all stages; `currentStage` is the attempt count for the stage named
+        by `currentStage` in the snapshot (0 when no stage is in progress).
+      required:
+        - total
+        - currentStage
+      properties:
+        total:
+          type: integer
+          format: int32
+          minimum: 0
+        currentStage:
+          type: integer
+          format: int32
+          minimum: 0
+    TransitionRequest:
+      type: object
+      description: Request to transition a run.
+      required:
+        - targetStatus
+      properties:
+        targetStatus:
+          $ref: '#/components/schemas/RunStatus'
+        targetStage:
+          type: string
+          nullable: true
+          description: |
+            Stage to enter, when the transition starts a stage. Null when the
+            transition does not change the current stage.
+        expectedVersion:
+          type: integer
+          format: int64
+          minimum: 0
+          nullable: true
+          description: |
+            Optional optimistic-concurrency guard. When provided, the
+            transition is applied only if the run's current version equals
+            this value; otherwise the server responds 409 ILLEGAL_TRANSITION.
+    ErrorResponse:
+      type: object
+      description: Structured error payload for all non-2xx responses.
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable error code.
+          enum:
+            - RUN_NOT_FOUND
+            - ILLEGAL_TRANSITION
+            - DATASTORE_UNAVAILABLE
+        message:
+          type: string
+          description: Human-readable error message.
