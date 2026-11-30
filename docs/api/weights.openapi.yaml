@@ -1,0 +1,203 @@
+openapi: 3.1.0
+info:
+  title: Effective Weights Read API
+  version: 1.0.0
+  description: |
+    Shared read contract for effective weights of coded ontological entities.
+
+    This contract is the single source of truth for backend (BARCAN-TAG-02) and
+    frontend (BARCAN-TAG-11) implementations of the weight read model. It is
+    stub-compatible: both sides may build against a mock that returns the shapes
+    defined here before the real datastore is wired.
+
+    Anonymization invariant: every entity is identified only by a coded id
+    (ENT-001..ENT-086) and a slot (SLOT-00..SLOT-12). No field in this contract
+    exposes or requires a real entity name.
+
+    Weight model: three tiers with base weight and hard ceiling.
+      - T1 (classical floor): base 1.0, max 1.5
+      - T2 (transitional):    base 2.5, max 4.0
+      - T3 (modern):          base 5.0, max 8.0
+    effective_weight is the value after any multiplier is applied, clamped to
+    the tier's max_weight.
+
+    Versioning policy: this document is versioned by URL path (/v1). Any breaking
+    change (removed field, changed type, changed enum, changed status code for an
+    existing case) MUST be published under a new versioned path (/v2) rather than
+    edited in place. Additive, backward-compatible changes may extend /v1.
+servers:
+  - url: /
+    description: Same-origin deployment
+paths:
+  /v1/weights:
+    get:
+      operationId: listEffectiveWeights
+      summary: List effective weights, optionally filtered by tier
+      description: |
+        Returns a list of weight records. When `tier` is supplied, only records
+        for that tier are returned. When `tier` is omitted, records for all tiers
+        are returned.
+      parameters:
+        - name: tier
+          in: query
+          required: false
+          description: Tier filter. One of T1, T2, T3.
+          schema:
+            $ref: '#/components/schemas/Tier'
+        - name: multiplier
+          in: query
+          required: false
+          description: |
+            Optional multiplier applied to base_weight before clamping to
+            max_weight. Must be a finite number greater than 0 and less than or
+            equal to 10. Invalid values produce 400 invalid_multiplier.
+          schema:
+            type: number
+            format: double
+            exclusiveMinimum: 0
+            maximum: 10
+            default: 1.0
+      responses:
+        '200':
+          description: A list of weight records.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WeightListResponse'
+        '400':
+          description: |
+            Invalid request. Returned when `tier` is not one of T1/T2/T3
+            (code unknown_tier) or when `multiplier` is not a finite number in
+            (0, 10] (code invalid_multiplier).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                unknownTier:
+                  summary: Unknown tier
+                  value:
+                    code: unknown_tier
+                    message: "tier must be one of T1, T2, T3"
+                    status: 400
+                invalidMultiplier:
+                  summary: Invalid multiplier
+                  value:
+                    code: invalid_multiplier
+                    message: "multiplier must be a finite number in (0, 10]"
+                    status: 400
+        '503':
+          description: |
+            Weight datastore is unavailable. Returned when the backing store
+            cannot be reached or times out (code datastore_unavailable).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: datastore_unavailable
+                message: "weight datastore is unavailable"
+                status: 503
+components:
+  schemas:
+    Tier:
+      type: string
+      description: Weight tier code.
+      enum:
+        - T1
+        - T2
+        - T3
+    EntityId:
+      type: string
+      description: Coded entity identifier. Pattern ENT-NNN with NNN in 001..086.
+      pattern: '^ENT-(00[1-9]|0[1-7][0-9]|08[0-6])$'
+      examples:
+        - ENT-001
+        - ENT-086
+    Slot:
+      type: string
+      description: Ontological slot code. Pattern SLOT-NN with NN in 00..12.
+      pattern: '^SLOT-(0[0-9]|1[0-2])$'
+      examples:
+        - SLOT-00
+        - SLOT-12
+    WeightRecord:
+      type: object
+      description: |
+        One effective weight record for a coded entity. All numeric fields are
+        JSON numbers (IEEE-754 double). Consumers should parse them as doubles
+        and compare with tolerance rather than raw ordering across JSON types.
+      required:
+        - entity_id
+        - slot
+        - tier
+        - base_weight
+        - max_weight
+        - effective_weight
+      additionalProperties: false
+      properties:
+        entity_id:
+          $ref: '#/components/schemas/EntityId'
+        slot:
+          $ref: '#/components/schemas/Slot'
+        tier:
+          $ref: '#/components/schemas/Tier'
+        base_weight:
+          type: number
+          format: double
+          description: Tier base weight (T1 1.0, T2 2.5, T3 5.0).
+          examples:
+            - 1.0
+            - 2.5
+            - 5.0
+        max_weight:
+          type: number
+          format: double
+          description: Tier hard ceiling (T1 1.5, T2 4.0, T3 8.0).
+          examples:
+            - 1.5
+            - 4.0
+            - 8.0
+        effective_weight:
+          type: number
+          format: double
+          description: |
+            Effective weight after multiplier application, clamped to
+            max_weight. Always in [0, max_weight].
+          minimum: 0
+          examples:
+            - 1.0
+            - 2.5
+            - 5.0
+    WeightListResponse:
+      type: object
+      required:
+        - items
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          description: List of weight records.
+          items:
+            $ref: '#/components/schemas/WeightRecord'
+    ErrorResponse:
+      type: object
+      required:
+        - code
+        - message
+        - status
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable error code.
+          enum:
+            - unknown_tier
+            - invalid_multiplier
+            - datastore_unavailable
+        message:
+          type: string
+          description: Human-readable message. Not part of the stable contract.
+        status:
+          type: integer
+          description: HTTP status code, mirrors the response status.
