@@ -25,6 +25,23 @@ public final class EffectiveWeightCalculator {
      *                                   or the multiplier is negative
      */
     public double compute(Tier tier, Double multiplier) {
+        return resolve(tier, multiplier).weight();
+    }
+
+    /**
+     * Resolves the effective weight and states which term decided it.
+     *
+     * <p>This is the single decision point for the clamp: every ranking consumer
+     * that needs to know whether the product or the cap won must call this method
+     * rather than re-deriving the comparison.
+     *
+     * @param tier       the tier whose base weight and ceiling apply; must not be null
+     * @param multiplier the positive multiplier; must not be null and must be &gt;= 0
+     * @return the resolved weight together with the deciding term
+     * @throws WeightValidationException if the tier is null, the multiplier is null,
+     *                                   or the multiplier is negative, NaN or infinite
+     */
+    public EffectiveWeight resolve(Tier tier, Double multiplier) {
         if (tier == null) {
             throw new WeightValidationException("tier", "tier must not be null");
         }
@@ -43,8 +60,8 @@ public final class EffectiveWeightCalculator {
 
         // A single clamp point: no caller can bypass the ceiling.
         if (raw > ceiling) {
-            return ceiling;
+            return new EffectiveWeight(ceiling, EffectiveWeight.DecidingTerm.CAP);
         }
-        return raw;
+        return new EffectiveWeight(raw, EffectiveWeight.DecidingTerm.PRODUCT);
     }
 }
