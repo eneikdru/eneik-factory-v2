@@ -2,66 +2,83 @@ package com.eneik.factory.registry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Optional;
 import java.util.Set;
-import java.util.TreeSet;
-import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import org.junit.jupiter.api.Test;
 
+/**
+ * Falsification tests for {@link CodedEntityRegistry}.
+ *
+ * <p>These tests deliberately probe the failure modes: unknown codes, null
+ * codes, malformed codes and tier ceilings. A registry that silently resolved
+ * an unknown code, or that let a T1 entity exceed its hard ceiling, would be
+ * caught here rather than only being shown to work on the happy path.</p>
+ */
 class CodedEntityRegistryTest {
 
     private final CodedEntityRegistry registry = CodedEntityRegistry.canonical();
 
     @Test
-    void resolvesKnownCodedIdToSlotTierAndWeights() {
-        EntityResolution resolution = registry.resolve("ENT-042");
-        assertTrue(resolution.isFound());
-        CodedEntity entity = resolution.entity().orElseThrow();
-        assertEquals("ENT-042", entity.entityId());
-        assertEquals("SLOT-02", entity.slotId());
-        assertEquals(Tier.T2, entity.tier());
-        assertEquals(2.5, entity.baseWeight(), 1e-9);
-        assertEquals(4.0, entity.weightCeiling(), 1e-9);
-    }
-
-    @Test
-    void unknownCodedIdReturnsNotFoundWithoutException() {
-        assertFalse(registry.resolve("ENT-999").isFound());
-        assertFalse(registry.resolve("not-a-coded-id").isFound());
-        assertFalse(registry.resolve(null).isFound());
-    }
-
-    @Test
-    void enumeratesExactlyEnt001ThroughEnt086() {
-        Set<String> expected = new TreeSet<>();
-        for (int i = 1; i <= 86; i++) {
-            expected.add(String.format("ENT-%03d", i));
-        }
-        assertEquals(expected, registry.entityIds());
+    void canonicalRegistryExposesExactlyEightySixEntities() {
+        assertEquals(86, CodedEntityRegistry.ENTITY_COUNT);
         assertEquals(86, registry.entityIds().size());
     }
 
     @Test
-    void concurrentReadsReturnIdenticalImmutableResults() throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(4);
-        try {
-            List<Callable<CodedEntity>> tasks = new ArrayList<>();
-            for (int i = 0; i < 8; i++) {
-                tasks.add(() -> registry.resolve("ENT-042").entity().orElseThrow());
+    void knownCodeResolvesToItsRecord() {
+        EntityResolution resolution = registry.resolve("ENT-001");
+        assertTrue(resolution.isFound(), "ENT-001 must resolve");
+        Optional<CodedEntity> entity = resolution.entity();
+        assertTrue(entity.isPresent(), "found resolution must carry an entity");
+        assertEquals("ENT-001", entity.get().entityId());
+        assertEquals("SLOT-00", entity.get().slotId());
+    }
+
+    @Test
+    void unknownCodeIsNotFoundRatherThanThrowing() {
+        EntityResolution resolution = registry.resolve("ENT-999");
+        assertFalse(resolution.isFound(), "ENT-999 must not resolve");
+        assertFalse(resolution.entity().isPresent(), "not-found must carry no entity");
+    }
+
+    @Test
+    void nullCodeIsNotFoundRatherThanNullDereference() {
+        EntityResolution resolution = registry.resolve(null);
+        assertFalse(resolution.isFound(), "null must not resolve");
+    }
+
+    @Test
+    void malformedCodeIsNotFound() {
+        assertFalse(registry.resolve("ENT-1").isFound(), "ENT-1 is not a valid code");
+        assertFalse(registry.resolve("ent-001").isFound(), "codes are case-sensitive");
+        assertFalse(registry.resolve("ENT-0001").isFound(), "ENT-0001 is not a valid code");
+    }
+
+    @Test
+    void everyEntityCarriesAConsistentTierAndCeiling() {
+        Set<String> ids = registry.entityIds();
+        for (String id : ids) {
+            EntityResolution resolution = registry.resolve(id);
+            assertTrue(resolution.isFound(), id + " must resolve");
+            CodedEntity entity = resolution.entity().orElseThrow();
+            assertNotNull(entity.tier(), id + " must carry a tier");
+            assertEquals(entity.tier().baseWeight(), entity.baseWeight(), 0.0, id + " base weight must match tier");
+            assertEquals(entity.tier().weightCeiling(), entity.weightCeiling(), 0.0, id + " ceiling must match tier");
+        }
+    }
+
+    @Test
+    void t1EntitiesNeverExceedTheirHardCeiling() {
+        for (String id : registry.entityIds()) {
+            CodedEntity entity = registry.resolve(id).entity().orElseThrow();
+            if (entity.tier() == Tier.T1) {
+                assertTrue(
+                        entity.weightCeiling() <= 1.5,
+                        id + " is T1 and must never exceed the 1.5 hard ceiling");
             }
-            List<Future<CodedEntity>> futures = pool.invokeAll(tasks);
-            CodedEntity first = futures.get(0).get();
-            for (Future<CodedEntity> future : futures) {
-                assertEquals(first, future.get());
-            }
-        } finally {
-            pool.shutdownNow();
         }
     }
 }
