@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Weight Inspector</title>
+  <link rel="stylesheet" href="./inspector.css" />
+</head>
+<body>
+  <header class="app-header">
+    <h1>Weight Inspector</h1>
+    <p class="subtitle">Tier hierarchy and computed effective weights</p>
+  </header>
+
+  <main id="inspector" aria-live="polite" aria-busy="true">
+    <div id="status" class="status" role="status">
+      <span class="spinner" aria-hidden="true"></span>
+      <span id="status-text">Loading tiers…</span>
+    </div>
+
+    <div id="error" class="error" role="alert" hidden>
+      <p id="error-text">Could not load the weight inspector.</p>
+      <button id="retry" type="button" class="btn">Retry</button>
+    </div>
+
+    <section id="tiers" class="tiers" aria-label="Tier hierarchy" hidden></section>
+  </main>
+
+  <script src="./inspector.js"></script>
+</body>
+</html>
