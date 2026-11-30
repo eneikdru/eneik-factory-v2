@@ -1,5 +1,7 @@
 name: CI
 
+# Blocking falsification job: weight ceilings, tier order, and leak guard.
+
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -8,6 +10,21 @@ on:
       - main
 
 jobs:
+  falsification:
+    name: Weight Falsification Suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Run weight falsification suite (blocking)
+        run: mvn -B -Dtest=WeightFalsificationTest,EntityLeakGuardTest test
+      - name: Run entity leak guard (blocking)
+        run: python3 scripts/entity_leak_guard.py --root .
   backend-verification:
     name: Backend Verification
     runs-on: ubuntu-latest

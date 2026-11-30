@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "entities": [
+    { "id": "t1-core", "tier": "T1", "base_weight": 1.0, "max_weight": 1.5 },
+    { "id": "t1-aux", "tier": "T1", "base_weight": 1.0, "max_weight": 1.5 },
+    { "id": "t2-service", "tier": "T2", "base_weight": 2.5, "max_weight": 4.0 },
+    { "id": "t2-adapter", "tier": "T2", "base_weight": 2.5, "max_weight": 4.0 },
+    { "id": "t3-platform", "tier": "T3", "base_weight": 5.0, "max_weight": 8.0 },
+    { "id": "t3-runtime", "tier": "T3", "base_weight": 5.0, "max_weight": 8.0 }
+  ]
+}
