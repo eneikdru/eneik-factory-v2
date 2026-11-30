@@ -1,46 +1,51 @@
-# Blind SHA-256 Entity Leak Guard
+# Entity Leak Guard
 
-## Purpose
+The entity leak guard is a blind SHA-256 scanner. It detects blocked entity
+names in scanned artefacts without ever holding or printing a plaintext name.
 
-Prevent real entity names from leaking into code, prompts, logs, or context.
-The guard is *blind*: it stores only salted SHA-256 digests of blocked names,
-so the guard itself cannot become the leak.
+## How it stays blind
 
-## Usage
+- The registry (`docs/factory-2.0/blocked_hashes.json`) stores SHA-256 digests
+  only. If a non-digest entry is present, the guard refuses to run (exit 2)
+rather than risk carrying plaintext.
+- Candidate tokens are hashed in memory and compared against the digest set.
+  The plaintext token is never stored, logged or echoed.
+- A match is reported as `path:line: sha256:<12-hex-prefix>`. The prefix is a
+  truncated digest, not a name.
+- The guard's own source and the digest registry are excluded from the scan so
+  that digest material is not reported as a leak.
 
-```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/entity_leak_guard.py src docs
-```
+## Surfaces covered
 
-Exit codes:
+A single scan implementation walks every surface; there is no per-surface copy
+of the matching logic:
+
+- `src` (application code)
+- `scripts` (tooling and prompts)
+- `docs` (documentation and context bundles)
+- `frontend/src` (browser code)
+- `src/main/resources` (runtime resources and logs)
+
+## Exit codes
 
 | Code | Meaning |
 |------|---------|
-| 0 | Clean scan; prints `scanned N artifact(s), 0 leaks`. |
-| 1 | At least one blocked digest matched; prints `LEAK <path>:<line> digest=<sha256>`. |
-| 2 | Configuration or target error (missing salt, missing target, plaintext blocklist entry). |
-
-## Adding a blocked name
-
-Never commit the plaintext. Hash it locally and append the digest:
-
-```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/hash_entity_name.py "Some Name"
-```
-
-Paste the resulting 64-character hex digest into
-`tools/entity_leak_blocklist.json` under `digests`.
-
-## Salt handling
-
-The salt is a secret and is supplied via the `ENTITY_LEAK_GUARD_SALT`
-environment variable (or `--salt`). It is never committed. Without a salt the
-guard fails loudly with exit code 2 rather than silently passing.
+| 0 | Clean tree; report states files and hashes compared |
+| 1 | At least one blocked digest matched |
+| 2 | Configuration or usage error |
 
 ## Verification
 
-```bash
-python -m pytest tools/test_entity_leak_guard.py -q
 ```
+python3 scripts/entity_leak_guard.py
+```
+
+On a clean tree the guard prints, for example:
+
+```
+entity_leak_guard: clean - 412 file(s) compared against 7 hash(es)
+```
+
+To prove detection, inject a token whose digest is in the registry into a
+scratch file under a scanned surface, run the guard, and confirm it exits
+non-zero and prints only the path, line and digest prefix.
