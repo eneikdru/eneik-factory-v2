@@ -1,0 +1,26 @@
+name: Leak Guard
+
+on:
+  push:
+    branches: [main, factory-2.0]
+  pull_request:
+    branches: [main, factory-2.0]
+
+jobs:
+  leak-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run entity leak guard gate
+        run: python scripts/audit_pr.py
+      - name: Upload guard report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: entity-leak-guard-report
+          path: target/entity-leak-guard-report.json
+          if-no-files-found: warn
