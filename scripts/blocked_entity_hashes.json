@@ -1,0 +1,4 @@
+{
+  "_comment": "SHA-256 digests of blocked entity names (normalized: trimmed, case-folded). Hashes only - never store plaintext names here.",
+  "blocked_hashes": []
+}
