@@ -1,0 +1,168 @@
+openapi: 3.0.3
+info:
+  title: Internal Weight Read Contract
+  version: 1.0.0
+  description: >
+    Shared read contract for effective weight read models. This document is the
+    single source of truth that backend (BARCAN-TAG-02) and frontend
+    (BARCAN-TAG-11) build against in parallel. It is a specification only; it
+    contains no implementation.
+
+    All entity references are coded identifiers (ENT-001..ENT-086) with slots
+    (SLOT-00..SLOT-12). No field in this contract requires knowledge of a real
+    entity name.
+
+    Versioning: any breaking change MUST be published under a new versioned
+    path (e.g. /v2/...) rather than editing this document in place. Additive,
+    backward-compatible changes may extend this document within the same major
+    version.
+servers:
+  - url: /
+    description: Same-origin internal API
+paths:
+  /v1/weights/tiers/{tier}:
+    get:
+      operationId: listEffectiveWeightsByTier
+      summary: List effective weights for a tier
+      description: >
+        Returns the effective weight read model for every coded entity in the
+        requested tier. Each item carries the coded entity id, slot, tier, base
+        weight, max weight and effective weight.
+      parameters:
+        - name: tier
+          in: path
+          required: true
+          description: >
+            Tier code. T1 is the classical floor, T2 the transitional layer, T3
+            the modern layer with decisive priority.
+          schema:
+            $ref: '#/components/schemas/TierCode'
+        - name: multiplier
+          in: query
+          required: false
+          description: >
+            Optional calibration multiplier applied to base weight when
+            computing effective weight. Must be a finite number greater than 0.
+          schema:
+            type: number
+            format: double
+            exclusiveMinimum: true
+            minimum: 0
+            default: 1.0
+      responses:
+        '200':
+          description: Effective weights for the tier.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TierWeightsResponse'
+        '400':
+          description: >
+            Invalid multiplier (non-numeric, non-finite, zero or negative).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: INVALID_MULTIPLIER
+                message: Multiplier must be a finite number greater than 0.
+        '404':
+          description: Unknown tier code.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: UNKNOWN_TIER
+                message: Unknown tier code.
+        '503':
+          description: Weight datastore unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: DATASTORE_UNAVAILABLE
+                message: Weight datastore is unavailable.
+components:
+  schemas:
+    TierCode:
+      type: string
+      description: Coded tier identifier.
+      enum:
+        - T1
+        - T2
+        - T3
+    TierWeightsResponse:
+      type: object
+      description: Envelope for a tier's effective weight read model.
+      required:
+        - tier
+        - items
+      properties:
+        tier:
+          $ref: '#/components/schemas/TierCode'
+        items:
+          type: array
+          description: Effective weight entries for the tier.
+          items:
+            $ref: '#/components/schemas/EffectiveWeightItem'
+    EffectiveWeightItem:
+      type: object
+      description: >
+        Effective weight read model for a single coded entity. Contains no real
+        entity name; identification is by coded id and slot only.
+      required:
+        - entityId
+        - slot
+        - tier
+        - baseWeight
+        - maxWeight
+        - effectiveWeight
+      properties:
+        entityId:
+          type: string
+          description: Coded entity identifier (ENT-001..ENT-086).
+          pattern: '^ENT-[0-9]{3}$'
+          example: ENT-001
+        slot:
+          type: string
+          description: Ontology slot identifier (SLOT-00..SLOT-12).
+          pattern: '^SLOT-(0[0-9]|1[0-2])$'
+          example: SLOT-00
+        tier:
+          $ref: '#/components/schemas/TierCode'
+        baseWeight:
+          type: number
+          format: double
+          description: Base weight for the tier (T1=1.0, T2=2.5, T3=5.0).
+          example: 5.0
+        maxWeight:
+          type: number
+          format: double
+          description: Hard ceiling for the tier (T1=1.5, T2=4.0, T3=8.0).
+          example: 8.0
+        effectiveWeight:
+          type: number
+          format: double
+          description: >
+            Computed effective weight, bounded by maxWeight. Consumers must
+            compare this value with a tolerance, not by raw ordering.
+          example: 5.0
+    ErrorResponse:
+      type: object
+      description: Machine-readable error envelope.
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          description: Stable error code.
+          enum:
+            - UNKNOWN_TIER
+            - INVALID_MULTIPLIER
+            - DATASTORE_UNAVAILABLE
+        message:
+          type: string
+          description: Human-readable error message.
