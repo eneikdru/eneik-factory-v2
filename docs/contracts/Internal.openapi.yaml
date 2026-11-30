@@ -1,0 +1,212 @@
+openapi: 3.1.0
+info:
+  title: Internal Operator API
+  version: 1.0.0
+  description: |
+    Shared internal API contract for operator surfaces.
+
+    This document is the single source of truth for the run-status endpoint
+    consumed by operator UIs. It is intentionally implementation-agnostic:
+    no field references internal worker, pool, or orchestration-engine
+    implementation details. Backend and frontend build against this contract
+    in parallel; any change requires a coordinated contract revision.
+
+    Design notes:
+      - Status polling is cheap: the response carries a monotonic `version`
+        that a client can compare to detect change, rather than a full
+        transition history.
+      - Attempt counts are aggregated per run; per-stage attempt detail is
+        out of scope for this contract.
+      - `failureReason` is present only when the run has failed.
+servers:
+  - url: /
+    description: Same-origin internal API
+paths:
+  /internal/runs/{runId}/status:
+    get:
+      operationId: getRunStatus
+      summary: Get the current status of an orchestration run
+      description: |
+        Returns a compact snapshot of the run's current status. The response
+        is designed for cheap polling: clients compare `version` between
+        polls and only re-render when it changes.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          description: Opaque identifier of the orchestration run.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      responses:
+        '200':
+          description: Current run status snapshot.
+          headers:
+            Cache-Control:
+              description: Status responses must not be cached by intermediaries.
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatusResponse'
+              examples:
+                running:
+                  summary: Run in progress
+                  value:
+                    runId: run-7f3a
+                    version: 42
+                    status: RUNNING
+                    currentStage: STAGE_EXECUTE
+                    lastCompletedStage: STAGE_PLAN
+                    attemptCount: 2
+                    failedAttemptCount: 0
+                failed:
+                  summary: Run failed
+                  value:
+                    runId: run-7f3a
+                    version: 57
+                    status: FAILED
+                    currentStage: STAGE_EXECUTE
+                    lastCompletedStage: STAGE_PLAN
+                    attemptCount: 3
+                    failedAttemptCount: 3
+                    failureReason: "stage execution exceeded retry budget"
+        '404':
+          description: Unknown run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                unknownRun:
+                  value:
+                    code: RUN_NOT_FOUND
+                    message: "No run exists with the given id."
+        '409':
+          description: |
+            Illegal transition. Returned when the requested status cannot be
+            served because the run is in a state that forbids the operation
+            (for example, a transition was rejected by the state machine).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                illegalTransition:
+                  value:
+                    code: ILLEGAL_TRANSITION
+                    message: "Transition is not permitted from the current run state."
+        '503':
+          description: Datastore unavailable. The status cannot be read because the backing store is unreachable.
+          headers:
+            Retry-After:
+              description: Suggested retry delay in seconds.
+              schema:
+                type: integer
+                minimum: 0
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                datastoreUnavailable:
+                  value:
+                    code: DATASTORE_UNAVAILABLE
+                    message: "Status store is temporarily unavailable."
+components:
+  schemas:
+    RunStatusResponse:
+      type: object
+      description: |
+        Compact snapshot of a run's status. Contains no internal worker or
+        orchestration-engine implementation details.
+      additionalProperties: false
+      required:
+        - runId
+        - version
+        - status
+        - currentStage
+        - attemptCount
+        - failedAttemptCount
+      properties:
+        runId:
+          type: string
+          description: Opaque run identifier, echoed from the path.
+          minLength: 1
+          maxLength: 128
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Monotonic version of the run's status. Increases on every
+            observable status change. Clients use this to detect change
+            without fetching full history.
+        status:
+          $ref: '#/components/schemas/RunStatus'
+        currentStage:
+          $ref: '#/components/schemas/StageName'
+        lastCompletedStage:
+          oneOf:
+            - $ref: '#/components/schemas/StageName'
+            - type: 'null'
+          description: |
+            The most recently completed stage, or null if no stage has
+            completed yet.
+        attemptCount:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Total number of attempts recorded for the run.
+        failedAttemptCount:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Number of attempts that ended in failure.
+        failureReason:
+          type: string
+          maxLength: 1024
+          description: |
+            Human-readable failure reason. Present only when `status` is
+            `FAILED`; omitted otherwise.
+    RunStatus:
+      type: string
+      description: Lifecycle status of a run.
+      enum:
+        - PENDING
+        - RUNNING
+        - SUCCEEDED
+        - FAILED
+        - CANCELLED
+    StageName:
+      type: string
+      description: |
+        Identifier of an orchestration stage. Values are stable, opaque
+        stage codes; they do not encode worker or pool implementation
+        details.
+      pattern: '^[A-Z][A-Z0-9_]{0,63}$'
+      examples:
+        - STAGE_PLAN
+        - STAGE_EXECUTE
+        - STAGE_VERIFY
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable error code.
+          enum:
+            - RUN_NOT_FOUND
+            - ILLEGAL_TRANSITION
+            - DATASTORE_UNAVAILABLE
+        message:
+          type: string
+          maxLength: 1024
+          description: Human-readable error message.
