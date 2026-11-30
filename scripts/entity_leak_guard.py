@@ -14,8 +14,14 @@ Design invariants (BARCAN-TAG-07):
   * Exit code is the gate: 0 = clean, 1 = leak found, 2 = usage/config error.
 
 Usage:
-    python3 scripts/entity_leak_guard.py [--root PATH] [--registry PATH]
-                                          [--json] [--quiet]
+    ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
+        python3 scripts/entity_leak_guard.py [--root PATH] [--registry PATH]
+                                             [--salt SALT] [--json] [--quiet]
+
+The salt is a secret supplied out-of-band (environment variable or --salt).
+It is never committed. Without a salt the guard fails loudly (exit 2) rather
+than silently passing, because unsalted digests are reversible via rainbow
+tables and would defeat the blind-guard invariant.
 """
 
 from __future__ import annotations
@@ -139,15 +145,27 @@ class RegistryError(RuntimeError):
     """Raised when the blocked-hash registry is missing or malformed."""
 
 
+class SaltError(RuntimeError):
+    """Raised when the required salt is missing or empty."""
+
+
+class TargetError(RuntimeError):
+    """Raised when the scan target does not exist or is not a directory."""
+
+
 # ---------------------------------------------------------------------------
 # Hashing helpers
 # ---------------------------------------------------------------------------
 
 
-def sha256_hex(value: str) -> str:
-    """Return the lowercase hex SHA-256 digest of a UTF-8 string."""
+def sha256_hex(value: str, salt: str) -> str:
+    """Return the lowercase hex SHA-256 digest of ``salt`` + ``value``.
 
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+    The salt is prepended so that a digest cannot be reversed with a public
+    rainbow table. The guard never stores or prints the salt.
+    """
+
+    return hashlib.sha256((salt + value).encode("utf-8")).hexdigest()
 
 
 def normalise_hash(value: str) -> str:
@@ -274,11 +292,12 @@ def scan_line(
     path: str,
     line_number: int,
     report: ScanReport,
+    salt: str,
 ) -> None:
     """Hash every candidate on ``line`` and record any registry hit."""
 
     for candidate in iter_candidate_tokens(line):
-        digest = sha256_hex(candidate)
+        digest = sha256_hex(candidate, salt)
         report.hashes_compared += 1
         if digest in blocked:
             report.matches.append(
@@ -290,7 +309,9 @@ def scan_line(
             )
 
 
-def scan_file(path: str, blocked: Set[str], report: ScanReport) -> None:
+def scan_file(
+    path: str, blocked: Set[str], report: ScanReport, salt: str
+) -> None:
     """Scan a single file, recording matches into ``report``."""
 
     try:
@@ -304,7 +325,7 @@ def scan_file(path: str, blocked: Set[str], report: ScanReport) -> None:
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
             report.files_scanned += 1
             for line_number, line in enumerate(handle, start=1):
-                scan_line(line, blocked, path, line_number, report)
+                scan_line(line, blocked, path, line_number, report, salt)
     except OSError:
         return
 
@@ -317,14 +338,22 @@ def scan_file(path: str, blocked: Set[str], report: ScanReport) -> None:
 def scan(
     root: str,
     blocked: Set[str],
+    salt: str,
     files: Optional[Iterable[str]] = None,
 ) -> ScanReport:
-    """Scan ``root`` (or an explicit ``files`` list) against ``blocked``."""
+    """Scan ``root`` (or an explicit ``files`` list) against ``blocked``.
+
+    Raises ``TargetError`` when ``root`` does not exist so a misconfigured
+    invocation fails loudly instead of silently reporting a clean scan.
+    """
+
+    if files is None and not os.path.isdir(root):
+        raise TargetError("scan target does not exist or is not a directory: %s" % root)
 
     report = ScanReport(registry_size=len(blocked))
     targets: Iterable[str] = files if files is not None else iter_scannable_files(root)
     for path in targets:
-        scan_file(path, blocked, report)
+        scan_file(path, blocked, report, salt)
     return report
 
 
@@ -338,8 +367,13 @@ def format_report(report: ScanReport) -> str:
             % (match.path, match.line, match.hash_prefix)
         )
     lines.append(
-        "compared %d hashes across %d files against %d blocked hashes"
-        % (report.hashes_compared, report.files_scanned, report.registry_size)
+        "scanned %d artifact(s), %d leak(s); compared %d hashes against %d blocked hashes"
+        % (
+            report.files_scanned,
+            len(report.matches),
+            report.hashes_compared,
+            report.registry_size,
+        )
     )
     if report.leaked:
         lines.append("result: LEAK DETECTED (%d match(es))" % len(report.matches))
@@ -363,6 +397,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="path to the blocked-hash registry JSON",
     )
     parser.add_argument(
+        "--salt",
+        default=None,
+        help=(
+            "salt for digest computation; defaults to the "
+            "ENTITY_LEAK_GUARD_SALT environment variable"
+        ),
+    )
+    parser.add_argument(
         "--json",
         dest="as_json",
         action="store_true",
@@ -379,13 +421,28 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
 
+    salt = args.salt if args.salt is not None else os.environ.get(
+        "ENTITY_LEAK_GUARD_SALT"
+    )
+    if not salt:
+        print(
+            "entity_leak_guard: missing salt; set ENTITY_LEAK_GUARD_SALT or "
+            "pass --salt (refusing to run unsalted)",
+            file=sys.stderr,
+        )
+        return 2
+
     try:
         blocked = load_blocked_hashes(args.registry)
     except RegistryError as exc:
         print("entity_leak_guard: %s" % exc, file=sys.stderr)
         return 2
 
-    report = scan(args.root, blocked)
+    try:
+        report = scan(args.root, blocked, salt)
+    except TargetError as exc:
+        print("entity_leak_guard: %s" % exc, file=sys.stderr)
+        return 2
 
     if not args.quiet:
         if args.as_json:
