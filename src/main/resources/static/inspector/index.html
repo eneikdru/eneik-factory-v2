@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Weight Inspector</title>
+  <link rel="stylesheet" href="./inspector.css" />
+</head>
+<body>
+  <header class="page-header">
+    <h1>Weight Inspector</h1>
+    <p class="subtitle">Tier hierarchy and computed effective weights</p>
+  </header>
+
+  <main>
+    <form class="controls" id="filter-form" role="search" aria-label="Filter entities">
+      <label for="tier-filter">Tier</label>
+      <select id="tier-filter" name="tier">
+        <option value="all">All tiers</option>
+        <option value="T3">T3</option>
+        <option value="T2">T2</option>
+        <option value="T1">T1</option>
+      </select>
+      <button type="submit" class="btn">Apply</button>
+    </form>
+
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+
+    <div id="error" class="error" role="alert" hidden>
+      <p id="error-message">Could not load weights.</p>
+      <button type="button" id="retry" class="btn">Retry</button>
+    </div>
+
+    <div id="progress" class="progress" hidden aria-hidden="true">
+      <div class="progress-bar"></div>
+    </div>
+
+    <section id="tiers" class="tiers" aria-label="Tier hierarchy"></section>
+  </main>
+
+  <script src="./inspector.js"></script>
+</body>
+</html>
