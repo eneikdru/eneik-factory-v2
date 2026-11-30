@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "description": "Weighted entity registry. Each entity carries its tier; base and max weight are resolved from the single tier table (weight_tier), never duplicated per entity.",
+  "tiers": {
+    "T1": { "base_weight": 1.0, "max_weight": 1.5 },
+    "T2": { "base_weight": 2.5, "max_weight": 4.0 },
+    "T3": { "base_weight": 5.0, "max_weight": 8.0 }
+  },
+  "entities": [
+    { "code": "core.ontology.entity", "tier": "T3" },
+    { "code": "core.ontology.relation", "tier": "T3" },
+    { "code": "core.ontology.invariant", "tier": "T2" },
+    { "code": "core.ontology.charter", "tier": "T2" },
+    { "code": "core.ontology.annotation", "tier": "T1" },
+    { "code": "core.ontology.tag", "tier": "T1" }
+  ]
+}
