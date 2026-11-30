@@ -1,23 +1,28 @@
 package com.eneik.factory.weight;
 
 /**
- * Typed validation error raised when effective-weight input is not usable.
+ * Deterministic coded error raised when a weight resolution input is invalid.
  *
- * <p>This is deliberately a checked-style, explicit signal: invalid input is
- * never silently clamped and never persisted.
+ * <p>The {@link Code} enum is the rigid designator of the failure mode: consumers may
+ * branch on it without parsing free-form messages.
  */
 public class WeightValidationException extends RuntimeException {
 
-    private static final long serialVersionUID = 1L;
-
-    private final String field;
-
-    public WeightValidationException(String field, String message) {
-        super(message);
-        this.field = field;
+    /** Stable, machine-readable failure codes. */
+    public enum Code {
+        MULTIPLIER_NOT_A_NUMBER,
+        MULTIPLIER_NOT_FINITE,
+        MULTIPLIER_NEGATIVE
     }
 
-    public String field() {
-        return field;
+    private final Code code;
+
+    public WeightValidationException(Code code, String message) {
+        super(message);
+        this.code = code;
+    }
+
+    public Code code() {
+        return code;
     }
 }
