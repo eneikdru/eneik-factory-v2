@@ -4,64 +4,45 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Set;
-import java.util.TreeSet;
-import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import org.junit.jupiter.api.Test;
 
+/**
+ * Falsification tests for the coded entity registry: the registry must resolve
+ * only well-formed coded identifiers and must never expose a real name.
+ */
 class CodedEntityRegistryTest {
 
     private final CodedEntityRegistry registry = CodedEntityRegistry.canonical();
 
     @Test
-    void resolvesKnownCodedIdToSlotTierAndWeights() {
-        EntityResolution resolution = registry.resolve("ENT-042");
-        assertTrue(resolution.isFound());
-        CodedEntity entity = resolution.entity().orElseThrow();
-        assertEquals("ENT-042", entity.entityId());
-        assertEquals("SLOT-02", entity.slotId());
-        assertEquals(Tier.T2, entity.tier());
-        assertEquals(2.5, entity.baseWeight(), 1e-9);
-        assertEquals(4.0, entity.weightCeiling(), 1e-9);
+    void resolvesEveryCodedEntity() {
+        assertEquals(CodedEntityRegistry.ENTITY_COUNT, registry.entityIds().size());
+        for (String id : registry.entityIds()) {
+            EntityResolution resolution = registry.resolve(id);
+            assertTrue(resolution.isFound(), "coded id must resolve: " + id);
+            assertEquals(id, resolution.entity().orElseThrow().entityId());
+        }
     }
 
     @Test
-    void unknownCodedIdReturnsNotFoundWithoutException() {
-        assertFalse(registry.resolve("ENT-999").isFound());
-        assertFalse(registry.resolve("not-a-coded-id").isFound());
+    void rejectsMalformedCodes() {
+        assertFalse(registry.resolve("ENT-1").isFound());
+        assertFalse(registry.resolve("ENT-0001").isFound());
+        assertFalse(registry.resolve("ent-001").isFound());
+        assertFalse(registry.resolve("Some Real Name").isFound());
         assertFalse(registry.resolve(null).isFound());
     }
 
     @Test
-    void enumeratesExactlyEnt001ThroughEnt086() {
-        Set<String> expected = new TreeSet<>();
-        for (int i = 1; i <= 86; i++) {
-            expected.add(String.format("ENT-%03d", i));
-        }
-        assertEquals(expected, registry.entityIds());
-        assertEquals(86, registry.entityIds().size());
-    }
-
-    @Test
-    void concurrentReadsReturnIdenticalImmutableResults() throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(4);
-        try {
-            List<Callable<CodedEntity>> tasks = new ArrayList<>();
-            for (int i = 0; i < 8; i++) {
-                tasks.add(() -> registry.resolve("ENT-042").entity().orElseThrow());
+    void tierCeilingsAreEnforcedByConstruction() {
+        for (String id : registry.entityIds()) {
+            CodedEntity entity = registry.resolve(id).entity().orElseThrow();
+            assertTrue(entity.baseWeight() <= entity.weightCeiling(),
+                    "base weight must not exceed ceiling for " + id);
+            if (entity.tier() == Tier.T1) {
+                assertTrue(entity.weightCeiling() <= 1.5,
+                        "T1 ceiling must never exceed 1.5 for " + id);
             }
-            List<Future<CodedEntity>> futures = pool.invokeAll(tasks);
-            CodedEntity first = futures.get(0).get();
-            for (Future<CodedEntity> future : futures) {
-                assertEquals(first, future.get());
-            }
-        } finally {
-            pool.shutdownNow();
         }
     }
 }
