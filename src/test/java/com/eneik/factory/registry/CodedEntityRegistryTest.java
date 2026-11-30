@@ -13,6 +13,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class CodedEntityRegistryTest {
 
@@ -45,6 +47,41 @@ class CodedEntityRegistryTest {
         }
         assertEquals(expected, registry.entityIds());
         assertEquals(86, registry.entityIds().size());
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = {0.0, 0.5, 1.0, 2.0, 10.0, 1000.0, 1_000_000.0})
+    void t1TierNeverExceedsHardCeilingOfOnePointFive(double runtimeMultiplier) {
+        for (String entityId : registry.entityIds()) {
+            CodedEntity entity = registry.resolve(entityId).entity().orElseThrow();
+            if (entity.tier() != Tier.T1) {
+                continue;
+            }
+            double effective = Math.min(
+                    entity.weightCeiling(),
+                    entity.baseWeight() * runtimeMultiplier);
+            assertTrue(
+                    effective <= 1.5,
+                    "T1 entity " + entityId + " exceeded hard ceiling 1.5 at multiplier "
+                            + runtimeMultiplier + " (effective=" + effective + ")");
+        }
+    }
+
+    @Test
+    void tierOrderingIsStrictlyT3ThenT2ThenT1() {
+        double t3Base = 0.0;
+        double t2Base = 0.0;
+        double t1Base = 0.0;
+        for (String entityId : registry.entityIds()) {
+            CodedEntity entity = registry.resolve(entityId).entity().orElseThrow();
+            switch (entity.tier()) {
+                case T3 -> t3Base = Math.max(t3Base, entity.baseWeight());
+                case T2 -> t2Base = Math.max(t2Base, entity.baseWeight());
+                case T1 -> t1Base = Math.max(t1Base, entity.baseWeight());
+            }
+        }
+        assertTrue(t3Base > t2Base, "T3 base must exceed T2 base");
+        assertTrue(t2Base > t1Base, "T2 base must exceed T1 base");
     }
 
     @Test
