@@ -48,6 +48,25 @@ class CodedEntityRegistryTest {
     }
 
     @Test
+    void rejectsMalformedCodedIdsWithoutThrowing() {
+        assertFalse(registry.resolve("ENT-87").isFound());
+        assertFalse(registry.resolve("ENT-000").isFound());
+        assertFalse(registry.resolve("ENT-1").isFound());
+        assertFalse(registry.resolve("ent-042").isFound());
+        assertFalse(registry.resolve("ENT-042 ").isFound());
+        assertFalse(registry.resolve("").isFound());
+    }
+
+    @Test
+    void everyEnumeratedIdResolvesToItsOwnEntity() {
+        for (String entityId : registry.entityIds()) {
+            EntityResolution resolution = registry.resolve(entityId);
+            assertTrue(resolution.isFound(), "expected " + entityId + " to resolve");
+            assertEquals(entityId, resolution.entity().orElseThrow().entityId());
+        }
+    }
+
+    @Test
     void concurrentReadsReturnIdenticalImmutableResults() throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(4);
         try {
