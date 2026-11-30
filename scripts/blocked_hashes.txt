@@ -1,9 +1,0 @@
-# Blocked SHA-256 hash manifest for scripts/entity_leak_guard.py
-#
-# One lowercase hex SHA-256 digest per line. Blank lines and lines starting
-# with '#' are ignored. This file must NEVER contain a plaintext blocked name:
-# only digests, so the guard itself cannot become a leak channel.
-#
-# To add a blocked name, compute its digest out-of-band, e.g.:
-#   printf '%s' 'the-blocked-name' | sha256sum
-# and append only the resulting digest below.
