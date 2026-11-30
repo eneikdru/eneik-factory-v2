@@ -1,6 +1,7 @@
 package com.example.registry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -71,10 +72,22 @@ class WeightModelLoaderTest {
     @Test
     void baseAboveMaximumFailsNamingEntityCodeOnly() {
         Map<String, BigDecimal[]> tiers = canonicalTiers();
-        tiers.put("T1", new BigDecimal[] { new BigDecimal("1.0"), new BigDecimal("1.5") });
         Map<String, String> entities = entities();
         entities.put("BROKEN", "T1");
-        WeightModelLoader.WeightModel model = WeightModelLoader.load(tiers, entities);
-        assertEquals(0, model.entity("BROKEN").baseWeight().compareTo(new BigDecimal("1.0")));
+        WeightModelException ex = assertThrows(WeightModelException.class,
+                () -> WeightModelLoader.load(tiers, entities));
+        assertEquals("BROKEN", ex.subjectCode());
+        assertTrue(ex.getMessage().contains("BROKEN"));
+        assertFalse(ex.getMessage().contains("1.5"),
+                "error message must not leak numeric tier constants");
+    }
+
+    @Test
+    void entityBaseWeightNeverExceedsItsOwnMaximum() {
+        WeightModelLoader.WeightModel model = WeightModelLoader.load(canonicalTiers(), entities());
+        for (EntityWeight entity : model.entities().values()) {
+            assertTrue(entity.baseWeight().compareTo(entity.maxWeight()) <= 0,
+                    "entity " + entity.entityCode() + " has base weight above its maximum");
+        }
     }
 }
