@@ -8,9 +8,25 @@ on:
       - main
 
 jobs:
+  entity-leak-guard:
+    name: Entity Leak Guard (blocking)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run blind SHA-256 entity leak guard
+        run: python3 scripts/entity_leak_guard.py --root . --registry docs/factory-2.0/blocked_hashes.json
+
   backend-verification:
     name: Backend Verification
     runs-on: ubuntu-latest
+    needs: entity-leak-guard
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
