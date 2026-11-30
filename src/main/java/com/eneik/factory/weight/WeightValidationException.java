@@ -1,26 +1,23 @@
 package com.eneik.factory.weight;
 
 /**
- * Typed validation error raised when effective-weight inputs are invalid.
- * Thrown before any value is persisted.
+ * Typed validation error raised when effective-weight input is not usable.
+ *
+ * <p>This is deliberately a checked-style, explicit signal: invalid input is
+ * never silently clamped and never persisted.
  */
 public class WeightValidationException extends RuntimeException {
 
-    public enum Reason {
-        MISSING_MULTIPLIER,
-        NEGATIVE_MULTIPLIER,
-        NON_FINITE_MULTIPLIER,
-        MISSING_TIER
-    }
+    private static final long serialVersionUID = 1L;
 
-    private final Reason reason;
+    private final String field;
 
-    public WeightValidationException(Reason reason, String message) {
+    public WeightValidationException(String field, String message) {
         super(message);
-        this.reason = reason;
+        this.field = field;
     }
 
-    public Reason reason() {
-        return reason;
+    public String field() {
+        return field;
     }
 }
