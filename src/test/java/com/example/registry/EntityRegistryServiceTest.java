@@ -6,77 +6,73 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class EntityRegistryServiceTest {
 
-    private static EntityRegistryService service() {
-        return new EntityRegistryService(List.of(
-                new EntityRecord("ENT-042", "slot-alpha", "T2", 2.5),
-                new EntityRecord("ENT-007", "slot-alpha", "T1", 1.0),
-                new EntityRecord("ENT-100", "slot-beta", "T3", 5.0)));
+    private EntityRegistryService service;
+
+    @BeforeEach
+    void setUp() {
+        service = EntityRegistryService.fromClasspath("registry/entities.json");
     }
 
     @Test
-    void resolvesKnownCodeToOwningSlotAndCodedMetadata() {
-        EntityRecord record = service().resolveCode("ENT-042");
+    void resolvesKnownCodeToSlotAndCodedMetadata() {
+        EntityRecord record = service.resolveCode("ENT-042");
         assertEquals("ENT-042", record.code());
-        assertEquals("slot-alpha", record.slot());
-        assertEquals("T2", record.tier());
-        assertEquals(2.5, record.effectiveWeight(), 1e-9);
-    }
-
-    @Test
-    void recordHasNoRealNameField() {
-        for (var component : EntityRecord.class.getRecordComponents()) {
-            assertFalse(component.getName().toLowerCase().contains("name"),
-                    "EntityRecord must not expose a real-name field: " + component.getName());
-        }
-    }
-
-    @Test
-    void malformedCodeYieldsCoded400() {
-        RegistryException ex = assertThrows(RegistryException.class,
-                () -> service().resolveCode("not-a-code"));
-        assertEquals(RegistryError.MALFORMED_CODE, ex.error());
-        assertEquals("REG-400-MALFORMED-CODE", ex.errorIdentifier());
+        assertEquals("SLOT-001", record.slot());
+        assertEquals("T2", record.metadata().get("tier"));
+        assertFalse(record.metadata().containsKey("name"));
+        assertFalse(record.metadata().containsKey("realName"));
     }
 
     @Test
     void unknownCodeYieldsCoded404() {
-        RegistryException ex = assertThrows(RegistryException.class,
-                () -> service().resolveCode("ENT-999"));
+        RegistryException ex = assertThrows(RegistryException.class, () -> service.resolveCode("ENT-999"));
         assertEquals(RegistryError.UNKNOWN_CODE, ex.error());
-        assertEquals("REG-404-UNKNOWN-CODE", ex.errorIdentifier());
+        assertEquals(404, ex.error().httpStatus());
+        assertEquals("ERR_UNKNOWN_CODE", ex.getMessage());
+    }
+
+    @Test
+    void malformedCodeYieldsCoded400() {
+        RegistryException ex = assertThrows(RegistryException.class, () -> service.resolveCode("not-a-code"));
+        assertEquals(RegistryError.INVALID_CODE, ex.error());
+        assertEquals(400, ex.error().httpStatus());
+    }
+
+    @Test
+    void nullCodeYieldsCoded400() {
+        RegistryException ex = assertThrows(RegistryException.class, () -> service.resolveCode(null));
+        assertEquals(RegistryError.INVALID_CODE, ex.error());
     }
 
     @Test
     void slotResolvesAllMemberCodesInStableOrder() {
-        List<String> codes = service().resolveSlot("slot-alpha");
-        assertEquals(List.of("ENT-007", "ENT-042"), codes);
-        assertEquals(codes, service().resolveSlot("slot-alpha"));
+        List<String> members = service.resolveSlot("SLOT-001");
+        assertEquals(List.of("ENT-042", "ENT-043"), members);
+        assertEquals(members, service.resolveSlot("SLOT-001"));
     }
 
     @Test
     void unknownSlotYieldsCoded404() {
-        RegistryException ex = assertThrows(RegistryException.class,
-                () -> service().resolveSlot("slot-missing"));
+        RegistryException ex = assertThrows(RegistryException.class, () -> service.resolveSlot("SLOT-999"));
         assertEquals(RegistryError.UNKNOWN_SLOT, ex.error());
-        assertEquals("REG-404-UNKNOWN-SLOT", ex.errorIdentifier());
     }
 
     @Test
     void malformedSlotYieldsCoded400() {
-        RegistryException ex = assertThrows(RegistryException.class,
-                () -> service().resolveSlot("  "));
-        assertEquals(RegistryError.MALFORMED_SLOT, ex.error());
-        assertEquals("REG-400-MALFORMED-SLOT", ex.errorIdentifier());
+        RegistryException ex = assertThrows(RegistryException.class, () -> service.resolveSlot("slot-1"));
+        assertEquals(RegistryError.INVALID_SLOT, ex.error());
     }
 
     @Test
-    void findCodeIsNonThrowing() {
-        assertTrue(service().findCode("ENT-042").isPresent());
-        assertTrue(service().findCode("ENT-999").isEmpty());
-        assertTrue(service().findCode("bad").isEmpty());
+    void errorMessagesCarryNoStackTraceOrFileContent() {
+        RegistryException ex = assertThrows(RegistryException.class, () -> service.resolveCode("ENT-999"));
+        assertTrue(ex.getMessage().startsWith("ERR_"));
+        assertFalse(ex.getMessage().contains("/"));
+        assertFalse(ex.getMessage().contains(".java"));
     }
 }
