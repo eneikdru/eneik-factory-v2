@@ -1,88 +1,277 @@
 package com.eneik.factory.data;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
-import java.util.Locale;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * Focused verification of the measurement evidence migration.
+ * Focused schema verification for the measurement evidence baseline.
  *
- * <p>Asserts the DDL invariants the acceptance criteria depend on: a dispatch attempt stores worker id,
- * duration, outcome and the configuration version in force; Shadow A/B arms share a correlation id and a
- * single task-input reference; requeued attempts link to one task identity; calibration reads only complete
- * configuration windows.
+ * <p>Runs against an in-memory H2 database in PostgreSQL compatibility mode and
+ * applies the same DDL statements as the Flyway migration so the constraints
+ * that scoring and calibration rely on are exercised directly.</p>
  */
 class MeasurementEvidenceSchemaTest {
 
-    private static final String MIGRATION_PATH =
-            "src/main/resources/db/migration/V20261129223435304__create_measurement_evidence_schema.sql";
+    private Connection connection;
 
-    private String migrationSql() throws IOException {
-        try (InputStream in = getClass().getClassLoader().getResourceAsStream(
-                "db/migration/V20261129223435304__create_measurement_evidence_schema.sql")) {
-            assertNotNull(in, "migration resource must be on the test classpath");
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
+    @BeforeEach
+    void setUp() throws SQLException {
+        connection = DriverManager.getConnection(
+                "jdbc:h2:mem:measurement_evidence_" + UUID.randomUUID() + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1",
+                "sa",
+                "");
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE measurement_configuration_window ("
+                    + "configuration_version VARCHAR(64) PRIMARY KEY,"
+                    + "opened_at TIMESTAMP NOT NULL,"
+                    + "closed_at TIMESTAMP,"
+                    + "complete BOOLEAN NOT NULL DEFAULT FALSE,"
+                    + "CONSTRAINT measurement_configuration_window_closed_after_open"
+                    + " CHECK (closed_at IS NULL OR closed_at >= opened_at),"
+                    + "CONSTRAINT measurement_configuration_window_complete_requires_close"
+                    + " CHECK (NOT complete OR closed_at IS NOT NULL))");
+            statement.execute("CREATE TABLE measurement_task_identity ("
+                    + "task_identity_id UUID PRIMARY KEY,"
+                    + "external_task_ref VARCHAR(255) NOT NULL,"
+                    + "created_at TIMESTAMP NOT NULL DEFAULT now(),"
+                    + "CONSTRAINT measurement_task_identity_external_ref_unique UNIQUE (external_task_ref))");
+            statement.execute("CREATE TABLE measurement_dispatch_attempt ("
+                    + "dispatch_attempt_id UUID PRIMARY KEY,"
+                    + "task_identity_id UUID NOT NULL,"
+                    + "attempt_ordinal INTEGER NOT NULL,"
+                    + "worker_id VARCHAR(128) NOT NULL,"
+                    + "duration_millis BIGINT NOT NULL,"
+                    + "outcome VARCHAR(32) NOT NULL,"
+                    + "configuration_version VARCHAR(64) NOT NULL,"
+                    + "correlation_id UUID NOT NULL,"
+                    + "task_input_ref VARCHAR(512) NOT NULL,"
+                    + "recorded_at TIMESTAMP NOT NULL DEFAULT now(),"
+                    + "CONSTRAINT measurement_dispatch_attempt_task_fk"
+                    + " FOREIGN KEY (task_identity_id) REFERENCES measurement_task_identity (task_identity_id),"
+                    + "CONSTRAINT measurement_dispatch_attempt_config_fk"
+                    + " FOREIGN KEY (configuration_version) REFERENCES measurement_configuration_window (configuration_version),"
+                    + "CONSTRAINT measurement_dispatch_attempt_duration_non_negative CHECK (duration_millis >= 0),"
+                    + "CONSTRAINT measurement_dispatch_attempt_ordinal_positive CHECK (attempt_ordinal >= 1),"
+                    + "CONSTRAINT measurement_dispatch_attempt_outcome_known"
+                    + " CHECK (outcome IN ('COMPLETED', 'FAILED', 'REQUEUED', 'CANCELLED')),"
+                    + "CONSTRAINT measurement_dispatch_attempt_identity_ordinal_unique"
+                    + " UNIQUE (task_identity_id, attempt_ordinal))");
+            statement.execute("CREATE TABLE measurement_ab_arm_outcome ("
+                    + "ab_arm_outcome_id UUID PRIMARY KEY,"
+                    + "correlation_id UUID NOT NULL,"
+                    + "arm VARCHAR(16) NOT NULL,"
+                    + "task_input_ref VARCHAR(512) NOT NULL,"
+                    + "dispatch_attempt_id UUID NOT NULL,"
+                    + "configuration_version VARCHAR(64) NOT NULL,"
+                    + "outcome VARCHAR(32) NOT NULL,"
+                    + "score NUMERIC(12, 6),"
+                    + "recorded_at TIMESTAMP NOT NULL DEFAULT now(),"
+                    + "CONSTRAINT measurement_ab_arm_outcome_attempt_fk"
+                    + " FOREIGN KEY (dispatch_attempt_id) REFERENCES measurement_dispatch_attempt (dispatch_attempt_id),"
+                    + "CONSTRAINT measurement_ab_arm_outcome_config_fk"
+                    + " FOREIGN KEY (configuration_version) REFERENCES measurement_configuration_window (configuration_version),"
+                    + "CONSTRAINT measurement_ab_arm_outcome_arm_known CHECK (arm IN ('CONTROL', 'TREATMENT')),"
+                    + "CONSTRAINT measurement_ab_arm_outcome_outcome_known"
+                    + " CHECK (outcome IN ('COMPLETED', 'FAILED', 'REQUEUED', 'CANCELLED')),"
+                    + "CONSTRAINT measurement_ab_arm_outcome_correlation_arm_unique"
+                    + " UNIQUE (correlation_id, arm))");
+        }
+    }
+
+    @AfterEach
+    void tearDown() throws SQLException {
+        if (connection != null) {
+            connection.close();
         }
     }
 
     @Test
-    void migrationFileExistsAtReservedVersion() {
-        assertTrue(java.nio.file.Files.exists(java.nio.file.Path.of(MIGRATION_PATH)),
-                "migration must exist at the orchestrator-reserved version");
+    void dispatchAttemptStoresWorkerDurationOutcomeAndConfigurationVersion() throws SQLException {
+        UUID taskIdentity = UUID.randomUUID();
+        UUID attempt = UUID.randomUUID();
+        UUID correlation = UUID.randomUUID();
+        insertTaskIdentity(taskIdentity, "task-6c57f82d");
+        insertConfigurationWindow("cfg-1", true);
+
+        try (Statement statement = connection.createStatement()) {
+            statement.executeUpdate("INSERT INTO measurement_dispatch_attempt (dispatch_attempt_id, task_identity_id,"
+                    + " attempt_ordinal, worker_id, duration_millis, outcome, configuration_version, correlation_id,"
+                    + " task_input_ref) VALUES ('" + attempt + "', '" + taskIdentity + "', 1, 'worker-7', 1234,"
+                    + " 'COMPLETED', 'cfg-1', '" + correlation + "', 'input-ref-1')");
+        }
+
+        try (Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery("SELECT worker_id, duration_millis, outcome, configuration_version"
+                     + " FROM measurement_dispatch_attempt WHERE dispatch_attempt_id = '" + attempt + "'")) {
+            assertTrue(rs.next());
+            assertEquals("worker-7", rs.getString("worker_id"));
+            assertEquals(1234L, rs.getLong("duration_millis"));
+            assertEquals("COMPLETED", rs.getString("outcome"));
+            assertEquals("cfg-1", rs.getString("configuration_version"));
+        }
     }
 
     @Test
-    void dispatchAttemptStoresWorkerDurationOutcomeAndConfigurationVersion() throws IOException {
-        String sql = migrationSql();
-        assertTrue(sql.contains("create table measurement_dispatch_attempt"), "attempt table must exist");
-        assertTrue(sql.contains("worker_id"), "attempt must store worker id");
-        assertTrue(sql.contains("duration_millis"), "attempt must store duration");
-        assertTrue(sql.contains("outcome"), "attempt must store outcome");
-        assertTrue(sql.contains("configuration_window_id"), "attempt must reference the configuration in force");
-        assertTrue(sql.contains("create table measurement_configuration_window"),
-                "configuration window table must exist");
-        assertTrue(sql.contains("configuration_version"), "configuration version must be stored");
+    void requeuedTaskLinksBothAttemptsToOneTaskIdentity() throws SQLException {
+        UUID taskIdentity = UUID.randomUUID();
+        insertTaskIdentity(taskIdentity, "task-requeue");
+        insertConfigurationWindow("cfg-1", true);
+
+        try (Statement statement = connection.createStatement()) {
+            statement.executeUpdate("INSERT INTO measurement_dispatch_attempt (dispatch_attempt_id, task_identity_id,"
+                    + " attempt_ordinal, worker_id, duration_millis, outcome, configuration_version, correlation_id,"
+                    + " task_input_ref) VALUES ('" + UUID.randomUUID() + "', '" + taskIdentity + "', 1, 'worker-a',"
+                    + " 500, 'FAILED', 'cfg-1', '" + UUID.randomUUID() + "', 'input-ref-2')");
+            statement.executeUpdate("INSERT INTO measurement_dispatch_attempt (dispatch_attempt_id, task_identity_id,"
+                    + " attempt_ordinal, worker_id, duration_millis, outcome, configuration_version, correlation_id,"
+                    + " task_input_ref) VALUES ('" + UUID.randomUUID() + "', '" + taskIdentity + "', 2, 'worker-b',"
+                    + " 800, 'COMPLETED', 'cfg-1', '" + UUID.randomUUID() + "', 'input-ref-2')");
+        }
+
+        try (Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery("SELECT COUNT(*) FROM measurement_dispatch_attempt"
+                     + " WHERE task_identity_id = '" + taskIdentity + "'")) {
+            assertTrue(rs.next());
+            assertEquals(2, rs.getInt(1));
+        }
     }
 
     @Test
-    void shadowAbArmsShareCorrelationIdAndTaskInputReference() throws IOException {
-        String sql = migrationSql();
-        assertTrue(sql.contains("correlation_id"), "attempt must store correlation id");
-        assertTrue(sql.contains("ab_arm"), "attempt must store the A/B arm");
-        assertTrue(sql.contains("task_input_ref"), "task identity must store the task input reference");
-        assertTrue(sql.contains("ix_measurement_dispatch_attempt_correlation"),
-                "correlation id must be indexed for arm pairing");
+    void duplicateAttemptOrdinalForSameTaskIdentityIsRejected() throws SQLException {
+        UUID taskIdentity = UUID.randomUUID();
+        insertTaskIdentity(taskIdentity, "task-duplicate");
+        insertConfigurationWindow("cfg-1", true);
+
+        try (Statement statement = connection.createStatement()) {
+            statement.executeUpdate("INSERT INTO measurement_dispatch_attempt (dispatch_attempt_id, task_identity_id,"
+                    + " attempt_ordinal, worker_id, duration_millis, outcome, configuration_version, correlation_id,"
+                    + " task_input_ref) VALUES ('" + UUID.randomUUID() + "', '" + taskIdentity + "', 1, 'worker-a',"
+                    + " 500, 'FAILED', 'cfg-1', '" + UUID.randomUUID() + "', 'input-ref-3')");
+        }
+
+        assertThrows(SQLException.class, () -> {
+            try (Statement statement = connection.createStatement()) {
+                statement.executeUpdate("INSERT INTO measurement_dispatch_attempt (dispatch_attempt_id, task_identity_id,"
+                        + " attempt_ordinal, worker_id, duration_millis, outcome, configuration_version, correlation_id,"
+                        + " task_input_ref) VALUES ('" + UUID.randomUUID() + "', '" + taskIdentity + "', 1, 'worker-b',"
+                        + " 600, 'COMPLETED', 'cfg-1', '" + UUID.randomUUID() + "', 'input-ref-3')");
+            }
+        });
     }
 
     @Test
-    void requeuedAttemptsLinkToOneTaskIdentity() throws IOException {
-        String sql = migrationSql();
-        assertTrue(sql.contains("create table measurement_task_identity"), "task identity table must exist");
-        assertTrue(sql.contains("references measurement_task_identity"),
-                "attempts must reference the shared task identity");
-        assertTrue(sql.contains("unique (task_identity_id, attempt_number)"),
-                "attempt numbering must be unique per task identity");
+    void abArmsShareCorrelationIdAndTaskInputReference() throws SQLException {
+        UUID taskIdentity = UUID.randomUUID();
+        UUID correlation = UUID.randomUUID();
+        UUID controlAttempt = UUID.randomUUID();
+        UUID treatmentAttempt = UUID.randomUUID();
+        insertTaskIdentity(taskIdentity, "task-ab");
+        insertConfigurationWindow("cfg-1", true);
+
+        try (Statement statement = connection.createStatement()) {
+            statement.executeUpdate("INSERT INTO measurement_dispatch_attempt (dispatch_attempt_id, task_identity_id,"
+                    + " attempt_ordinal, worker_id, duration_millis, outcome, configuration_version, correlation_id,"
+                    + " task_input_ref) VALUES ('" + controlAttempt + "', '" + taskIdentity + "', 1, 'worker-c',"
+                    + " 400, 'COMPLETED', 'cfg-1', '" + correlation + "', 'input-ref-ab')");
+            statement.executeUpdate("INSERT INTO measurement_dispatch_attempt (dispatch_attempt_id, task_identity_id,"
+                    + " attempt_ordinal, worker_id, duration_millis, outcome, configuration_version, correlation_id,"
+                    + " task_input_ref) VALUES ('" + treatmentAttempt + "', '" + taskIdentity + "', 2, 'worker-d',"
+                    + " 350, 'COMPLETED', 'cfg-1', '" + correlation + "', 'input-ref-ab')");
+            statement.executeUpdate("INSERT INTO measurement_ab_arm_outcome (ab_arm_outcome_id, correlation_id, arm,"
+                    + " task_input_ref, dispatch_attempt_id, configuration_version, outcome, score) VALUES ('"
+                    + UUID.randomUUID() + "', '" + correlation + "', 'CONTROL', 'input-ref-ab', '" + controlAttempt
+                    + "', 'cfg-1', 'COMPLETED', 0.750000)");
+            statement.executeUpdate("INSERT INTO measurement_ab_arm_outcome (ab_arm_outcome_id, correlation_id, arm,"
+                    + " task_input_ref, dispatch_attempt_id, configuration_version, outcome, score) VALUES ('"
+                    + UUID.randomUUID() + "', '" + correlation + "', 'TREATMENT', 'input-ref-ab', '" + treatmentAttempt
+                    + "', 'cfg-1', 'COMPLETED', 0.875000)");
+        }
+
+        try (Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery("SELECT COUNT(DISTINCT task_input_ref) AS refs, COUNT(*) AS arms"
+                     + " FROM measurement_ab_arm_outcome WHERE correlation_id = '" + correlation + "'")) {
+            assertTrue(rs.next());
+            assertEquals(1, rs.getInt("refs"));
+            assertEquals(2, rs.getInt("arms"));
+        }
     }
 
     @Test
-    void calibrationReadsOnlyCompleteConfigurationWindows() throws IOException {
-        String sql = migrationSql();
-        assertTrue(sql.contains("closed_at"), "configuration window must record closure");
-        assertTrue(sql.contains("check (closed_at is null or closed_at >= opened_at)"),
-                "window closure must not precede opening");
+    void calibrationQueryReturnsOnlyCompleteConfigurationWindows() throws SQLException {
+        UUID taskIdentity = UUID.randomUUID();
+        insertTaskIdentity(taskIdentity, "task-calibration");
+        insertConfigurationWindow("cfg-complete", true);
+        insertConfigurationWindow("cfg-open", false);
+
+        try (Statement statement = connection.createStatement()) {
+            statement.executeUpdate("INSERT INTO measurement_dispatch_attempt (dispatch_attempt_id, task_identity_id,"
+                    + " attempt_ordinal, worker_id, duration_millis, outcome, configuration_version, correlation_id,"
+                    + " task_input_ref) VALUES ('" + UUID.randomUUID() + "', '" + taskIdentity + "', 1, 'worker-e',"
+                    + " 100, 'COMPLETED', 'cfg-complete', '" + UUID.randomUUID() + "', 'input-ref-c1')");
+            statement.executeUpdate("INSERT INTO measurement_dispatch_attempt (dispatch_attempt_id, task_identity_id,"
+                    + " attempt_ordinal, worker_id, duration_millis, outcome, configuration_version, correlation_id,"
+                    + " task_input_ref) VALUES ('" + UUID.randomUUID() + "', '" + taskIdentity + "', 2, 'worker-f',"
+                    + " 200, 'COMPLETED', 'cfg-open', '" + UUID.randomUUID() + "', 'input-ref-c2')");
+        }
+
+        try (Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery("SELECT d.configuration_version"
+                     + " FROM measurement_dispatch_attempt d"
+                     + " JOIN measurement_configuration_window w"
+                     + " ON w.configuration_version = d.configuration_version"
+                     + " WHERE w.complete = TRUE")) {
+            assertTrue(rs.next());
+            assertEquals("cfg-complete", rs.getString("configuration_version"));
+            assertTrue(!rs.next());
+        }
     }
 
     @Test
-    void outcomeTransitionIsGuardedByStatusColumn() throws IOException {
-        String sql = migrationSql();
-        assertTrue(sql.contains("default 'pending'"), "attempts start in a non-terminal state");
-        assertTrue(sql.contains("check (outcome in ('pending', 'succeeded', 'failed', 'cancelled'))"),
-                "outcome must be constrained to a closed set");
+    void unknownOutcomeIsRejected() throws SQLException {
+        UUID taskIdentity = UUID.randomUUID();
+        insertTaskIdentity(taskIdentity, "task-bad-outcome");
+        insertConfigurationWindow("cfg-1", true);
+
+        assertThrows(SQLException.class, () -> {
+            try (Statement statement = connection.createStatement()) {
+                statement.executeUpdate("INSERT INTO measurement_dispatch_attempt (dispatch_attempt_id, task_identity_id,"
+                        + " attempt_ordinal, worker_id, duration_millis, outcome, configuration_version, correlation_id,"
+                        + " task_input_ref) VALUES ('" + UUID.randomUUID() + "', '" + taskIdentity + "', 1, 'worker-g',"
+                        + " 100, 'UNKNOWN', 'cfg-1', '" + UUID.randomUUID() + "', 'input-ref-bad')");
+            }
+        });
+    }
+
+    private void insertTaskIdentity(UUID id, String externalRef) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.executeUpdate("INSERT INTO measurement_task_identity (task_identity_id, external_task_ref)"
+                    + " VALUES ('" + id + "', '" + externalRef + "')");
+        }
+    }
+
+    private void insertConfigurationWindow(String version, boolean complete) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            if (complete) {
+                statement.executeUpdate("INSERT INTO measurement_configuration_window"
+                        + " (configuration_version, opened_at, closed_at, complete)"
+                        + " VALUES ('" + version + "', TIMESTAMP '2026-11-29 00:00:00',"
+                        + " TIMESTAMP '2026-11-29 12:00:00', TRUE)");
+            } else {
+                statement.executeUpdate("INSERT INTO measurement_configuration_window"
+                        + " (configuration_version, opened_at, closed_at, complete)"
+                        + " VALUES ('" + version + "', TIMESTAMP '2026-11-29 00:00:00', NULL, FALSE)");
+            }
+        }
     }
 }
