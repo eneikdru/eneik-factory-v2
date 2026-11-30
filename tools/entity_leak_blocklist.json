@@ -1,0 +1,5 @@
+{
+  "_comment": "Digest-only blocklist. Each entry is a salted SHA-256 hex digest of a blocked entity token (lowercased, salt + NUL + token). No plaintext names are stored here by design.",
+  "algorithm": "sha256",
+  "digests": []
+}
