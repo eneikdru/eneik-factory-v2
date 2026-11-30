@@ -1,0 +1,264 @@
+openapi: 3.1.0
+info:
+  title: Run Status Contract
+  version: 1.0.0
+  description: |
+    Shared API contract for the operator run-status surface.
+
+    This document is a specification only. Backend (BARCAN-TAG-02) and
+    frontend (BARCAN-TAG-11) build against it independently. No field in
+    this contract references internal worker implementation details; all
+    values are operator-facing run state.
+
+    Conventions:
+    - All timestamps are RFC 3339 UTC strings.
+    - `version` is a monotonically increasing integer per run. It is bumped
+      on every state transition and is the only field a cheap poll needs to
+      compare against a previously observed value.
+    - Error responses use the shared `Error` schema.
+servers:
+  - url: /
+    description: Same-origin deployment
+paths:
+  /api/runs/{runId}/status:
+    get:
+      operationId: getRunStatus
+      summary: Cheap status poll for a run
+      description: |
+        Returns the current status snapshot for a run. Intended for polling:
+        the response carries a monotonic `version` so a client can detect
+        whether anything changed without fetching full history.
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          description: Current run status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatus'
+        '404':
+          $ref: '#/components/responses/UnknownRun'
+        '503':
+          $ref: '#/components/responses/DatastoreUnavailable'
+  /api/runs/{runId}:
+    get:
+      operationId: getRun
+      summary: Full run snapshot
+      description: |
+        Returns the full run snapshot including stage history summary.
+        Use this when the client needs more than the cheap status poll.
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          description: Full run snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunSnapshot'
+        '404':
+          $ref: '#/components/responses/UnknownRun'
+        '503':
+          $ref: '#/components/responses/DatastoreUnavailable'
+  /api/runs/{runId}/transitions:
+    post:
+      operationId: transitionRun
+      summary: Request a run stage transition
+      description: |
+        Requests a transition of the run to a new stage. The server must
+        apply the transition atomically against the current stage; a
+        transition that is not legal from the current stage is rejected
+        with 409 and the run is left unchanged.
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransitionRequest'
+      responses:
+        '200':
+          description: Transition accepted; returns the updated status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatus'
+        '404':
+          $ref: '#/components/responses/UnknownRun'
+        '409':
+          $ref: '#/components/responses/IllegalTransition'
+        '503':
+          $ref: '#/components/responses/DatastoreUnavailable'
+components:
+  parameters:
+    RunId:
+      name: runId
+      in: path
+      required: true
+      description: Opaque run identifier
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+  responses:
+    UnknownRun:
+      description: No run exists for the given runId
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: UNKNOWN_RUN
+            message: Run not found
+    IllegalTransition:
+      description: The requested transition is not legal from the current stage
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: ILLEGAL_TRANSITION
+            message: Transition not allowed from current stage
+    DatastoreUnavailable:
+      description: The run datastore is unavailable
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: DATASTORE_UNAVAILABLE
+            message: Run datastore unavailable
+  schemas:
+    RunStatus:
+      type: object
+      description: |
+        Cheap status snapshot for a run. Carries a monotonic `version`
+        rather than full history so polling is inexpensive.
+      required:
+        - runId
+        - version
+        - currentStage
+        - attemptCounts
+        - updatedAt
+      properties:
+        runId:
+          type: string
+          description: Opaque run identifier
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Monotonically increasing version for this run. Bumped on every
+            transition. Clients compare this value to detect change.
+        currentStage:
+          type: string
+          description: Current stage of the run
+        lastCompletedStage:
+          type: string
+          nullable: true
+          description: Last successfully completed stage, if any
+        attemptCounts:
+          $ref: '#/components/schemas/AttemptCounts'
+        failureReason:
+          type: string
+          nullable: true
+          description: Human-readable failure reason when the run is failed
+        updatedAt:
+          type: string
+          format: date-time
+          description: Time of the last transition
+    RunSnapshot:
+      type: object
+      description: Full run snapshot including stage history summary
+      required:
+        - runId
+        - version
+        - currentStage
+        - attemptCounts
+        - updatedAt
+      properties:
+        runId:
+          type: string
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+        currentStage:
+          type: string
+        lastCompletedStage:
+          type: string
+          nullable: true
+        attemptCounts:
+          $ref: '#/components/schemas/AttemptCounts'
+        failureReason:
+          type: string
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+        stageHistory:
+          type: array
+          description: Ordered list of completed stages
+          items:
+            $ref: '#/components/schemas/StageRecord'
+    StageRecord:
+      type: object
+      required:
+        - stage
+        - completedAt
+      properties:
+        stage:
+          type: string
+        completedAt:
+          type: string
+          format: date-time
+    AttemptCounts:
+      type: object
+      description: Attempt counters for the run
+      required:
+        - total
+        - currentStage
+      properties:
+        total:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Total attempts across all stages
+        currentStage:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Attempts for the current stage
+    TransitionRequest:
+      type: object
+      required:
+        - targetStage
+        - expectedVersion
+      properties:
+        targetStage:
+          type: string
+          description: Stage to transition to
+        expectedVersion:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Optimistic concurrency guard. The transition is applied only if
+            the run's current version equals this value; otherwise 409.
+    Error:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          enum:
+            - UNKNOWN_RUN
+            - ILLEGAL_TRANSITION
+            - DATASTORE_UNAVAILABLE
+        message:
+          type: string
