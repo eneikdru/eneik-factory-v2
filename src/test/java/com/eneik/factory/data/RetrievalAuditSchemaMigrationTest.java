@@ -1,78 +1,184 @@
 package com.eneik.factory.data;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
-import java.util.Locale;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 /**
- * Focused contract test for the retrieval audit migration.
- *
- * <p>Asserts the DDL contract that the acceptance criteria depend on: the run header
- * carries degraded state and the failed slot id, the selection rows carry slot id,
- * effective weight and tie-break, and the run/selection relationship is enforced by a
- * foreign key so retention purges cannot orphan newer runs.
+ * Focused verification of the retrieval audit schema (BARCAN-TAG-08).
+ * Each test maps to one acceptance criterion of the retrieval telemetry slice.
  */
 class RetrievalAuditSchemaMigrationTest {
 
-    private static final String MIGRATION =
-            "db/migration/V20261129223429786__create_retrieval_audit_schema.sql";
+    private static final String URL =
+            "jdbc:h2:mem:retrieval_audit;MODE=PostgreSQL;DB_CLOSE_DELAY=-1";
 
-    private String migrationSql() throws IOException {
-        try (InputStream in = getClass().getClassLoader().getResourceAsStream(MIGRATION)) {
-            assertNotNull(in, "migration resource must be on the classpath: " + MIGRATION);
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
+    @BeforeEach
+    void migrate() {
+        Flyway.configure()
+                .dataSource(URL, "sa", "")
+                .locations("classpath:db/migration")
+                .cleanDisabled(false)
+                .load()
+                .clean();
+        Flyway.configure()
+                .dataSource(URL, "sa", "")
+                .locations("classpath:db/migration")
+                .load()
+                .migrate();
+    }
+
+    private Connection connect() throws SQLException {
+        return DriverManager.getConnection(URL, "sa", "");
+    }
+
+    private void insertRun(Connection c, String runId, String status, String reason) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement(
+                "INSERT INTO retrieval_run (run_id, query_fingerprint, status, degraded_reason) "
+                        + "VALUES (?, ?, ?, ?)")) {
+            ps.setString(1, runId);
+            ps.setString(2, "fp-" + runId);
+            ps.setString(3, status);
+            ps.setString(4, reason);
+            ps.executeUpdate();
+        }
+    }
+
+    private void insertSelection(Connection c, String runId, String slotId,
+                                 String weight, String tieBreak, int rank) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement(
+                "INSERT INTO retrieval_selection "
+                        + "(run_id, slot_id, effective_weight, tie_break, selection_rank) "
+                        + "VALUES (?, ?, ?, ?, ?)")) {
+            ps.setString(1, runId);
+            ps.setString(2, slotId);
+            ps.setBigDecimal(3, new BigDecimal(weight));
+            ps.setString(4, tieBreak);
+            ps.setInt(5, rank);
+            ps.executeUpdate();
         }
     }
 
     @Test
-    void migrationDefinesRunHeaderWithDegradedState() throws IOException {
-        String sql = migrationSql();
-        assertTrue(sql.contains("create table retrieval_run"), "retrieval_run table must exist");
-        assertTrue(sql.contains("status"), "run must carry a status column");
-        assertTrue(sql.contains("'degraded'"), "run status must allow a degraded value");
-        assertTrue(sql.contains("failed_slot_id"), "run must record the failed slot id");
-        assertTrue(sql.contains("primary key (run_id)"), "run id must be the primary key");
+    void storesSelectedSlotsWithWeightsAndTieBreak() throws Exception {
+        try (Connection c = connect()) {
+            insertRun(c, "run-1", "COMPLETED", null);
+            insertSelection(c, "run-1", "SLOT-03", "5.000", "TIER_THEN_WEIGHT", 0);
+            insertSelection(c, "run-1", "SLOT-07", "2.500", "TIER_THEN_WEIGHT", 1);
+
+            try (Statement s = c.createStatement();
+                 ResultSet rs = s.executeQuery(
+                         "SELECT slot_id, effective_weight, tie_break FROM retrieval_selection "
+                                 + "WHERE run_id = 'run-1' ORDER BY effective_weight DESC")) {
+                assertTrue(rs.next());
+                assertEquals("SLOT-03", rs.getString(1));
+                assertEquals(0, new BigDecimal("5.000").compareTo(rs.getBigDecimal(2)));
+                assertEquals("TIER_THEN_WEIGHT", rs.getString(3));
+                assertTrue(rs.next());
+                assertEquals("SLOT-07", rs.getString(1));
+                assertEquals(0, new BigDecimal("2.500").compareTo(rs.getBigDecimal(2)));
+            }
+        }
     }
 
     @Test
-    void migrationDefinesSelectionWithWeightsAndTieBreak() throws IOException {
-        String sql = migrationSql();
-        assertTrue(sql.contains("create table retrieval_selection"),
-                "retrieval_selection table must exist");
-        assertTrue(sql.contains("slot_id"), "selection must record the slot id");
-        assertTrue(sql.contains("effective_weight"), "selection must record the effective weight");
-        assertTrue(sql.contains("tie_break"), "selection must record the applied tie-break");
-        assertTrue(sql.contains("decimal(6,3)"), "weights must use an exact decimal type");
+    void failedSlotLoadMarksRunDegradedAndKeepsFailedSlotId() throws Exception {
+        try (Connection c = connect()) {
+            insertRun(c, "run-2", "DEGRADED", "slot load failed");
+            insertSelection(c, "run-2", "SLOT-01", "1.000", "TIER_THEN_WEIGHT", 0);
+            try (PreparedStatement ps = c.prepareStatement(
+                    "INSERT INTO retrieval_failed_slot (run_id, slot_id, failure_kind) VALUES (?, ?, ?)")) {
+                ps.setString(1, "run-2");
+                ps.setString(2, "SLOT-09");
+                ps.setString(3, "LOAD_ERROR");
+                ps.executeUpdate();
+            }
+
+            try (Statement s = c.createStatement();
+                 ResultSet rs = s.executeQuery(
+                         "SELECT status FROM retrieval_run WHERE run_id = 'run-2'")) {
+                assertTrue(rs.next());
+                assertEquals("DEGRADED", rs.getString(1));
+            }
+            try (Statement s = c.createStatement();
+                 ResultSet rs = s.executeQuery(
+                         "SELECT slot_id FROM retrieval_failed_slot WHERE run_id = 'run-2'")) {
+                assertTrue(rs.next());
+                assertEquals("SLOT-09", rs.getString(1));
+            }
+        }
     }
 
     @Test
-    void migrationEnforcesReferentialIntegrityForRetention() throws IOException {
-        String sql = migrationSql();
-        assertTrue(sql.contains("foreign key (run_id) references retrieval_run (run_id)"),
-                "selections must reference their run");
-        assertTrue(sql.contains("on delete cascade"),
-                "retention purge must not orphan selection rows");
+    void degradedRunRequiresReason() throws Exception {
+        try (Connection c = connect()) {
+            assertThrows(SQLException.class, () -> insertRun(c, "run-3", "DEGRADED", null));
+        }
     }
 
     @Test
-    void migrationProvidesWeightOrderedLookupByRun() throws IOException {
-        String sql = migrationSql();
-        assertTrue(sql.contains("ix_retrieval_selection_run_weight"),
-                "a run-scoped weight index must exist for ordered history reads");
-        assertTrue(sql.contains("effective_weight desc"),
-                "the run-scoped index must order by effective weight descending");
+    void selectionsForRunAreReturnedInWeightOrder() throws Exception {
+        try (Connection c = connect()) {
+            insertRun(c, "run-4", "COMPLETED", null);
+            insertSelection(c, "run-4", "SLOT-02", "1.000", "TIER_THEN_WEIGHT", 2);
+            insertSelection(c, "run-4", "SLOT-05", "8.000", "TIER_THEN_WEIGHT", 0);
+            insertSelection(c, "run-4", "SLOT-11", "4.000", "TIER_THEN_WEIGHT", 1);
+
+            List<String> ordered = new ArrayList<>();
+            try (PreparedStatement ps = c.prepareStatement(
+                    "SELECT slot_id FROM retrieval_selection WHERE run_id = ? "
+                            + "ORDER BY effective_weight DESC, selection_rank ASC")) {
+                ps.setString(1, "run-4");
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        ordered.add(rs.getString(1));
+                    }
+                }
+            }
+            assertEquals(List.of("SLOT-05", "SLOT-11", "SLOT-02"), ordered);
+        }
     }
 
     @Test
-    void migrationUsesReservedVersionOnly() throws IOException {
-        assertEquals("V20261129223429786__create_retrieval_audit_schema.sql",
-                MIGRATION.substring(MIGRATION.lastIndexOf('/') + 1),
-                "the migration must use the orchestrator-reserved version");
+    void retentionPurgeKeepsNewerRunsReferentiallyIntact() throws Exception {
+        try (Connection c = connect()) {
+            insertRun(c, "run-old", "COMPLETED", null);
+            insertSelection(c, "run-old", "SLOT-01", "1.000", "TIER_THEN_WEIGHT", 0);
+            insertRun(c, "run-new", "COMPLETED", null);
+            insertSelection(c, "run-new", "SLOT-02", "5.000", "TIER_THEN_WEIGHT", 0);
+
+            try (PreparedStatement ps = c.prepareStatement(
+                    "DELETE FROM retrieval_run WHERE run_id = ?")) {
+                ps.setString(1, "run-old");
+                assertEquals(1, ps.executeUpdate());
+            }
+
+            try (Statement s = c.createStatement();
+                 ResultSet rs = s.executeQuery(
+                         "SELECT COUNT(*) FROM retrieval_selection WHERE run_id = 'run-old'")) {
+                assertTrue(rs.next());
+                assertEquals(0, rs.getInt(1));
+            }
+            try (Statement s = c.createStatement();
+                 ResultSet rs = s.executeQuery(
+                         "SELECT COUNT(*) FROM retrieval_selection WHERE run_id = 'run-new'")) {
+                assertTrue(rs.next());
+                assertEquals(1, rs.getInt(1));
+            }
+        }
     }
 }
