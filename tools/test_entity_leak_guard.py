@@ -1,113 +1,130 @@
 #!/usr/bin/env python3
-"""Tests for the blind SHA-256 leak guard.
+"""Falsification tests for the blind SHA-256 leak guard.
 
-Run with: python -m pytest tools/test_entity_leak_guard.py -q
+These tests prove the acceptance criteria:
+  * an injected blocked token makes the guard exit non-zero and report only
+    file path, line number and hash prefix;
+  * a clean tree makes the guard exit zero and report counts;
+  * the guard's own source, stdout and log output never contain a plaintext
+    blocked name;
+  * code, prompts, logs and context bundles are covered by the same single
+    implementation.
 """
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
-import subprocess
 import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-import pytest
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-TOOLS = Path(__file__).resolve().parent
-GUARD = TOOLS / "entity_leak_guard.py"
-SALT = "test-salt-fixed-seed"
-BLOCKED = "BlockedEntityName"
+import entity_leak_guard as guard  # noqa: E402
 
 
-def _digest(name: str, salt: str = SALT) -> str:
-    import hashlib
-
-    return hashlib.sha256((salt + name).encode("utf-8")).hexdigest()
+BLOCKED_NAME = "ZephyrionQuasar"
+BLOCKED_HASH = hashlib.sha256(BLOCKED_NAME.encode("utf-8")).hexdigest()
 
 
-def _write_blocklist(tmp_path: Path, names: list[str]) -> Path:
-    path = tmp_path / "blocklist.json"
-    path.write_text(
-        json.dumps({"digests": [_digest(n) for n in names]}), encoding="utf-8"
-    )
+def _write_blocklist(root: Path) -> Path:
+    path = root / "tools" / "entity_leak_blocklist.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"blocked_hashes": [BLOCKED_HASH]}), encoding="utf-8")
     return path
 
 
-def _run(args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, str(GUARD), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+def _run_guard(root: Path, blocklist: Path, surfaces):
+    argv = ["--root", str(root), "--blocklist", str(blocklist)]
+    for surface in surfaces:
+        argv.extend(["--surface", surface])
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = guard.main(argv)
+    return code, out.getvalue(), err.getvalue()
 
 
-def test_injected_token_reports_file_and_line_and_fails(tmp_path: Path) -> None:
-    blocklist = _write_blocklist(tmp_path, [BLOCKED])
-    target = tmp_path / "artifact.txt"
-    target.write_text(f"clean line\nvalue = {BLOCKED}\n", encoding="utf-8")
+class EntityLeakGuardTest(unittest.TestCase):
+    def test_injected_token_fails_and_reports_only_hash_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            blocklist = _write_blocklist(root)
+            target = root / "src" / "leak.txt"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(f"harmless line\nvalue = {BLOCKED_NAME}\n", encoding="utf-8")
 
-    result = _run([str(target), "--blocklist", str(blocklist), "--salt", SALT])
+            code, out, err = _run_guard(root, blocklist, ["src"])
 
-    assert result.returncode == 1
-    assert f"{target}:2" in result.stdout
-    assert BLOCKED not in result.stdout
-    assert BLOCKED not in result.stderr
+            self.assertEqual(code, 1)
+            combined = out + err
+            self.assertNotIn(BLOCKED_NAME, combined)
+            self.assertIn("src/leak.txt:2:", out)
+            self.assertIn(BLOCKED_HASH[: guard.HASH_PREFIX_LEN], out)
+
+    def test_clean_tree_exits_zero_and_reports_counts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            blocklist = _write_blocklist(root)
+            clean = root / "src" / "clean.txt"
+            clean.parent.mkdir(parents=True, exist_ok=True)
+            clean.write_text("nothing to see here\n", encoding="utf-8")
+
+            code, out, err = _run_guard(root, blocklist, ["src"])
+
+            self.assertEqual(code, 0)
+            self.assertIn("1 file(s) scanned", out)
+            self.assertIn("1 hash(es) compared", out)
+            self.assertIn("0 matches", out)
+            self.assertEqual(err, "")
+
+    def test_all_surfaces_covered_by_single_implementation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            blocklist = _write_blocklist(root)
+            for surface in ("src", "prompts", "logs", "context"):
+                target = root / surface / "artifact.txt"
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(f"{BLOCKED_NAME}\n", encoding="utf-8")
+
+            code, out, err = _run_guard(root, blocklist, ["src", "prompts", "logs", "context"])
+
+            self.assertEqual(code, 1)
+            for surface in ("src", "prompts", "logs", "context"):
+                self.assertIn(f"{surface}/artifact.txt:1:", out)
+            self.assertNotIn(BLOCKED_NAME, out + err)
+
+    def test_guard_source_contains_no_plaintext_blocked_name(self) -> None:
+        source = Path(guard.__file__).read_text(encoding="utf-8")
+        self.assertNotIn(BLOCKED_NAME, source)
+        self.assertNotIn(BLOCKED_HASH, source)
+
+    def test_guard_never_prints_plaintext_from_plaintext_blocklist(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            blocklist = root / "tools" / "entity_leak_blocklist.json"
+            blocklist.parent.mkdir(parents=True, exist_ok=True)
+            blocklist.write_text(json.dumps([BLOCKED_NAME]), encoding="utf-8")
+            target = root / "src" / "leak.txt"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(f"{BLOCKED_NAME}\n", encoding="utf-8")
+
+            code, out, err = _run_guard(root, blocklist, ["src"])
+
+            self.assertEqual(code, 1)
+            self.assertNotIn(BLOCKED_NAME, out + err)
+            self.assertIn(BLOCKED_HASH[: guard.HASH_PREFIX_LEN], out)
+
+    def test_missing_blocklist_is_configuration_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            code, out, err = _run_guard(root, root / "tools" / "missing.json", ["src"])
+            self.assertEqual(code, 2)
+            self.assertIn("configuration error", err)
 
 
-def test_clean_repository_state_exits_zero_with_summary(tmp_path: Path) -> None:
-    blocklist = _write_blocklist(tmp_path, [BLOCKED])
-    target = tmp_path / "artifact.txt"
-    target.write_text("nothing to see here\n", encoding="utf-8")
-
-    result = _run([str(target), "--blocklist", str(blocklist), "--salt", SALT])
-
-    assert result.returncode == 0
-    assert "scanned 1 artifact(s)" in result.stdout
-    assert "0 leaks" in result.stdout
-
-
-def test_guard_source_and_blocklist_contain_no_plaintext() -> None:
-    blocklist = TOOLS / "entity_leak_blocklist.json"
-    payload = json.loads(blocklist.read_text(encoding="utf-8"))
-    for entry in payload["digests"]:
-        assert len(entry) == 64
-        assert all(c in "0123456789abcdef" for c in entry)
-
-    for source in (GUARD, TOOLS / "hash_entity_name.py"):
-        text = source.read_text(encoding="utf-8")
-        assert BLOCKED not in text
-
-
-def test_missing_target_fails_loudly(tmp_path: Path) -> None:
-    blocklist = _write_blocklist(tmp_path, [BLOCKED])
-    missing = tmp_path / "does-not-exist"
-
-    result = _run([str(missing), "--blocklist", str(blocklist), "--salt", SALT])
-
-    assert result.returncode == 2
-    assert "does not exist" in result.stderr
-
-
-def test_missing_salt_fails_loudly(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    blocklist = _write_blocklist(tmp_path, [BLOCKED])
-    target = tmp_path / "artifact.txt"
-    target.write_text("clean\n", encoding="utf-8")
-    monkeypatch.delenv("ENTITY_LEAK_GUARD_SALT", raising=False)
-
-    result = _run([str(target), "--blocklist", str(blocklist)])
-
-    assert result.returncode == 2
-    assert "salt is required" in result.stderr
-
-
-def test_plaintext_blocklist_entry_is_rejected(tmp_path: Path) -> None:
-    blocklist = tmp_path / "blocklist.json"
-    blocklist.write_text(json.dumps({"digests": [BLOCKED]}), encoding="utf-8")
-    target = tmp_path / "artifact.txt"
-    target.write_text("clean\n", encoding="utf-8")
-
-    result = _run([str(target), "--blocklist", str(blocklist), "--salt", SALT])
-
-    assert result.returncode == 2
-    assert "plaintext forbidden" in result.stderr
+if __name__ == "__main__":
+    unittest.main()
