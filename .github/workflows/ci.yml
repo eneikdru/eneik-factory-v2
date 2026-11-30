@@ -21,5 +21,62 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Entity leak guard (blocking gate)
+        id: leak_guard
+        shell: bash
+        run: |
+          set -uo pipefail
+          GUARD="scripts/entity_leak_guard.py"
+          REPORT="entity-leak-guard-report.json"
+          START_NS=$(date +%s%N)
+          if [ ! -f "$GUARD" ]; then
+            echo "::error::Leak guard missing at $GUARD - failing closed."
+            echo "guard_verdict=missing" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          set +e
+          python3 "$GUARD" --report "$REPORT"
+          GUARD_EXIT=$?
+          set -e
+          END_NS=$(date +%s%N)
+          DURATION_MS=$(( (END_NS - START_NS) / 1000000 ))
+          echo "guard_exit=$GUARD_EXIT" >> "$GITHUB_OUTPUT"
+          echo "guard_duration_ms=$DURATION_MS" >> "$GITHUB_OUTPUT"
+          if [ "$GUARD_EXIT" -eq 0 ]; then
+            echo "guard_verdict=pass" >> "$GITHUB_OUTPUT"
+            echo "Leak guard PASSED in ${DURATION_MS}ms (report: $REPORT)"
+            exit 0
+          elif [ "$GUARD_EXIT" -eq 1 ]; then
+            echo "guard_verdict=fail" >> "$GITHUB_OUTPUT"
+            echo "::error::Leak guard detected a blocked token. See report: $REPORT"
+            exit 1
+          else
+            echo "guard_verdict=unexpected" >> "$GITHUB_OUTPUT"
+            echo "::error::Leak guard returned unexpected exit code $GUARD_EXIT - failing closed. See report: $REPORT"
+            exit 1
+          fi
+
+      - name: Upload leak guard report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: entity-leak-guard-report
+          path: entity-leak-guard-report.json
+          if-no-files-found: ignore
+
+      - name: Verification summary
+        if: always()
+        shell: bash
+        run: |
+          VERDICT="${{ steps.leak_guard.outputs.guard_verdict }}"
+          DURATION="${{ steps.leak_guard.outputs.guard_duration_ms }}"
+          {
+            echo "## Verification Summary"
+            echo ""
+            echo "| Gate | Verdict | Duration (ms) |"
+            echo "|------|---------|---------------|"
+            echo "| entity_leak_guard | ${VERDICT:-not-run} | ${DURATION:-n/a} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Run Maven tests
         run: mvn clean test
