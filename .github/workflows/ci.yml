@@ -1,5 +1,8 @@
 name: CI
 
+# Entity-leak-guard is a blocking gate: a leak in any scanned artifact
+# fails the build before tests run, so a PR cannot be opened on a leaky tree.
+
 on:
   pull_request:
     types: [opened, synchronize, reopened]
