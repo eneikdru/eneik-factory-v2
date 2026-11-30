@@ -1,26 +1,71 @@
 package com.eneik.factory.retrieval;
 
+import java.math.BigDecimal;
+import java.util.Objects;
+
 /**
- * One stored retrieval selection: a slot id, its effective weight, whether it
- * was selected, and (for failed slots) the failure reason.
+ * A single retrieval selection persisted for audit and calibration.
+ *
+ * <p>Carries the selected slot id, its effective weight, the tie-break applied
+ * (if any) and the rank position within the run. Immutable value object.</p>
  */
-public record RetrievalSelection(
-        String slotId,
-        double effectiveWeight,
-        boolean selected,
-        String failureReason) {
+public final class RetrievalSelection {
 
-    public RetrievalSelection {
-        if (slotId == null || slotId.isBlank()) {
-            throw new IllegalArgumentException("slotId must not be blank");
+    private final String slotId;
+    private final BigDecimal effectiveWeight;
+    private final String tieBreak;
+    private final int rankPosition;
+
+    public RetrievalSelection(String slotId, BigDecimal effectiveWeight, String tieBreak, int rankPosition) {
+        this.slotId = Objects.requireNonNull(slotId, "slotId");
+        this.effectiveWeight = Objects.requireNonNull(effectiveWeight, "effectiveWeight");
+        this.tieBreak = tieBreak;
+        this.rankPosition = rankPosition;
+    }
+
+    public String slotId() {
+        return slotId;
+    }
+
+    public BigDecimal effectiveWeight() {
+        return effectiveWeight;
+    }
+
+    public String tieBreak() {
+        return tieBreak;
+    }
+
+    public int rankPosition() {
+        return rankPosition;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
         }
+        if (!(o instanceof RetrievalSelection)) {
+            return false;
+        }
+        RetrievalSelection that = (RetrievalSelection) o;
+        return rankPosition == that.rankPosition
+                && slotId.equals(that.slotId)
+                && effectiveWeight.compareTo(that.effectiveWeight) == 0
+                && Objects.equals(tieBreak, that.tieBreak);
     }
 
-    public static RetrievalSelection selected(String slotId, double effectiveWeight) {
-        return new RetrievalSelection(slotId, effectiveWeight, true, null);
+    @Override
+    public int hashCode() {
+        return Objects.hash(slotId, effectiveWeight.stripTrailingZeros(), tieBreak, rankPosition);
     }
 
-    public static RetrievalSelection failed(String slotId, String failureReason) {
-        return new RetrievalSelection(slotId, 0.0d, false, failureReason);
+    @Override
+    public String toString() {
+        return "RetrievalSelection{" +
+                "slotId='" + slotId + '\'' +
+                ", effectiveWeight=" + effectiveWeight +
+                ", tieBreak='" + tieBreak + '\'' +
+                ", rankPosition=" + rankPosition +
+                '}';
     }
 }
