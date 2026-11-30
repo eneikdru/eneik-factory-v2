@@ -51,6 +51,14 @@
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- Test-scoped in-memory SQL engine so RunStore integration tests execute real
+             SQL (ON CONFLICT, guarded UPDATE ... WHERE status = ?) without an external
+             Postgres. PostgreSQL compatibility mode keeps the dialect close to production. -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
     <build>
         <plugins>

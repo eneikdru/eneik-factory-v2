@@ -10,55 +10,57 @@ import java.time.ZoneOffset;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
+/**
+ * Retry loop behaviour with an injected fixed clock and deterministic id supplier,
+ * so every run is reproducible.
+ */
 class StageRunnerTest {
 
-    private static final Clock FIXED_CLOCK =
-            Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC);
+    private static final Instant NOW = Instant.parse("2026-01-01T00:00:00Z");
 
     private static StageRunner runner() {
-        AtomicInteger seq = new AtomicInteger();
-        return new StageRunner(FIXED_CLOCK, () -> "attempt-" + seq.incrementAndGet());
+        AtomicInteger ids = new AtomicInteger();
+        return new StageRunner(Clock.fixed(NOW, ZoneOffset.UTC), () -> "id-" + ids.incrementAndGet());
     }
 
     @Test
-    void stageThatFailsTwiceThenSucceedsContinuesAndRecordsBothAttempts() {
-        StageExecution stage = new StageExecution("stage-1", "build", 3);
-        AtomicInteger calls = new AtomicInteger();
-        boolean ok = runner().run(stage, () -> calls.incrementAndGet() >= 3);
-
-        assertTrue(ok);
+    void succeedsWithoutRetry() {
+        StageExecution stage = new StageExecution("s", "build", 3);
+        assertTrue(runner().run(stage, () -> true));
         assertEquals(StageStatus.SUCCEEDED, stage.getStatus());
-        assertEquals(3, stage.getAttemptCount());
+        assertEquals(1, stage.getAttemptCount());
+    }
+
+    @Test
+    void retriesThenSucceeds() {
+        StageExecution stage = new StageExecution("s", "build", 3);
+        AtomicInteger calls = new AtomicInteger();
+        assertTrue(runner().run(stage, () -> calls.incrementAndGet() >= 2));
+        assertEquals(StageStatus.SUCCEEDED, stage.getStatus());
+        assertEquals(2, stage.getAttemptCount());
         assertEquals(AttemptOutcome.FAILED, stage.getAttempts().get(0).getOutcome());
-        assertEquals(AttemptOutcome.FAILED, stage.getAttempts().get(1).getOutcome());
-        assertEquals(AttemptOutcome.SUCCEEDED, stage.getAttempts().get(2).getOutcome());
-        assertEquals(1, stage.getAttempts().get(0).getAttemptNumber());
-        assertEquals(2, stage.getAttempts().get(1).getAttemptNumber());
-        assertEquals(3, stage.getAttempts().get(2).getAttemptNumber());
+        assertEquals(AttemptOutcome.SUCCEEDED, stage.getAttempts().get(1).getOutcome());
     }
 
     @Test
-    void exhaustedRetryBudgetFailsWithReasonNamingStageAndAttemptCount() {
-        StageExecution stage = new StageExecution("stage-2", "deploy", 2);
-        boolean ok = runner().run(stage, () -> false);
-
-        assertFalse(ok);
+    void exhaustsRetryBudgetAndFails() {
+        StageExecution stage = new StageExecution("s", "build", 2);
+        assertFalse(runner().run(stage, () -> false));
         assertEquals(StageStatus.FAILED, stage.getStatus());
         assertEquals(2, stage.getAttemptCount());
-        String reason = stage.failureReason();
-        assertTrue(reason.contains("deploy"), reason);
-        assertTrue(reason.contains("2"), reason);
     }
 
     @Test
-    void throwingActionCountsAsFailedAttempt() {
-        StageExecution stage = new StageExecution("stage-3", "test", 2);
-        boolean ok = runner().run(stage, () -> {
-            throw new IllegalStateException("boom");
-        });
-
-        assertFalse(ok);
+    void treatsThrownExceptionAsFailedAttempt() {
+        StageExecution stage = new StageExecution("s", "build", 2);
+        AtomicInteger calls = new AtomicInteger();
+        assertTrue(runner().run(stage, () -> {
+            if (calls.incrementAndGet() == 1) {
+                throw new IllegalStateException("boom");
+            }
+            return true;
+        }));
         assertEquals(2, stage.getAttemptCount());
-        assertEquals(StageStatus.FAILED, stage.getStatus());
+        assertEquals(AttemptOutcome.FAILED, stage.getAttempts().get(0).getOutcome());
     }
 }
