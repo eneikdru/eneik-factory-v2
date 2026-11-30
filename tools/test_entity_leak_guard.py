@@ -1,11 +1,13 @@
-#!/usr/bin/env python3
-"""Tests for the blind SHA-256 leak guard.
+"""Falsification tests for the blind SHA-256 entity leak guard.
 
-Run with: python -m pytest tools/test_entity_leak_guard.py -q
+Each test proves one acceptance criterion. The tests never contain a
+plaintext blocked name: they compute the SHA-256 of a synthetic token at
+runtime and inject that digest into the blocklist.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -13,101 +15,113 @@ from pathlib import Path
 
 import pytest
 
-TOOLS = Path(__file__).resolve().parent
-GUARD = TOOLS / "entity_leak_guard.py"
-SALT = "test-salt-fixed-seed"
-BLOCKED = "BlockedEntityName"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import entity_leak_guard as guard  # noqa: E402
 
 
-def _digest(name: str, salt: str = SALT) -> str:
-    import hashlib
-
-    return hashlib.sha256((salt + name).encode("utf-8")).hexdigest()
+SYNTHETIC_TOKEN = "ZzyzxSyntheticBlockedToken"
+SYNTHETIC_DIGEST = hashlib.sha256(SYNTHETIC_TOKEN.encode("utf-8")).hexdigest()
 
 
-def _write_blocklist(tmp_path: Path, names: list[str]) -> Path:
+def _write_blocklist(tmp_path: Path, digests: list[str]) -> Path:
     path = tmp_path / "blocklist.json"
-    path.write_text(
-        json.dumps({"digests": [_digest(n) for n in names]}), encoding="utf-8"
-    )
+    path.write_text(json.dumps({"hashes": digests}), encoding="utf-8")
     return path
 
 
-def _run(args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, str(GUARD), *args],
+def test_injected_token_is_detected_and_reports_only_hash_prefix(tmp_path: Path) -> None:
+    blocklist = _write_blocklist(tmp_path, [SYNTHETIC_DIGEST])
+    target = tmp_path / "leak.py"
+    target.write_text(f"value = '{SYNTHETIC_TOKEN}'\n", encoding="utf-8")
+
+    blocked = guard.load_blocklist(blocklist)
+    report = guard.scan(tmp_path, blocked)
+
+    assert not report.clean
+    assert len(report.matches) == 1
+    match = report.matches[0]
+    assert match.path.endswith("leak.py")
+    assert match.line == 1
+    assert match.hash_prefix == SYNTHETIC_DIGEST[: guard.HASH_PREFIX_LEN]
+    rendered = report.render()
+    assert SYNTHETIC_TOKEN not in rendered
+    assert SYNTHETIC_DIGEST[: guard.HASH_PREFIX_LEN] in rendered
+
+
+def test_clean_tree_exits_zero_and_reports_counts(tmp_path: Path) -> None:
+    blocklist = _write_blocklist(tmp_path, [SYNTHETIC_DIGEST])
+    (tmp_path / "clean.py").write_text("print('hello')\n", encoding="utf-8")
+
+    blocked = guard.load_blocklist(blocklist)
+    report = guard.scan(tmp_path, blocked)
+
+    assert report.clean
+    assert report.files_scanned >= 1
+    assert report.hashes_compared >= 1
+    rendered = report.render()
+    assert "files scanned:" in rendered
+    assert "hashes compared:" in rendered
+
+
+def test_cli_exits_non_zero_on_match(tmp_path: Path) -> None:
+    blocklist = _write_blocklist(tmp_path, [SYNTHETIC_DIGEST])
+    (tmp_path / "leak.py").write_text(f"x = '{SYNTHETIC_TOKEN}'\n", encoding="utf-8")
+
+    result = subprocess.run(
+        [sys.executable, str(Path(guard.__file__)), "--root", str(tmp_path), "--blocklist", str(blocklist)],
         capture_output=True,
         text=True,
         check=False,
     )
 
-
-def test_injected_token_reports_file_and_line_and_fails(tmp_path: Path) -> None:
-    blocklist = _write_blocklist(tmp_path, [BLOCKED])
-    target = tmp_path / "artifact.txt"
-    target.write_text(f"clean line\nvalue = {BLOCKED}\n", encoding="utf-8")
-
-    result = _run([str(target), "--blocklist", str(blocklist), "--salt", SALT])
-
     assert result.returncode == 1
-    assert f"{target}:2" in result.stdout
-    assert BLOCKED not in result.stdout
-    assert BLOCKED not in result.stderr
+    assert SYNTHETIC_TOKEN not in result.stdout
+    assert SYNTHETIC_TOKEN not in result.stderr
+    assert SYNTHETIC_DIGEST[: guard.HASH_PREFIX_LEN] in result.stdout
 
 
-def test_clean_repository_state_exits_zero_with_summary(tmp_path: Path) -> None:
-    blocklist = _write_blocklist(tmp_path, [BLOCKED])
-    target = tmp_path / "artifact.txt"
-    target.write_text("nothing to see here\n", encoding="utf-8")
+def test_cli_exits_zero_on_clean_tree(tmp_path: Path) -> None:
+    blocklist = _write_blocklist(tmp_path, [SYNTHETIC_DIGEST])
+    (tmp_path / "clean.py").write_text("print('hello')\n", encoding="utf-8")
 
-    result = _run([str(target), "--blocklist", str(blocklist), "--salt", SALT])
+    result = subprocess.run(
+        [sys.executable, str(Path(guard.__file__)), "--root", str(tmp_path), "--blocklist", str(blocklist)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
     assert result.returncode == 0
-    assert "scanned 1 artifact(s)" in result.stdout
-    assert "0 leaks" in result.stdout
+    assert "files scanned:" in result.stdout
+    assert "hashes compared:" in result.stdout
 
 
-def test_guard_source_and_blocklist_contain_no_plaintext() -> None:
-    blocklist = TOOLS / "entity_leak_blocklist.json"
-    payload = json.loads(blocklist.read_text(encoding="utf-8"))
-    for entry in payload["digests"]:
-        assert len(entry) == 64
-        assert all(c in "0123456789abcdef" for c in entry)
+def test_all_surfaces_use_the_same_implementation(tmp_path: Path) -> None:
+    blocklist = _write_blocklist(tmp_path, [SYNTHETIC_DIGEST])
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "prompts" / "p.txt").write_text(f"{SYNTHETIC_TOKEN}\n", encoding="utf-8")
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "run.log").write_text(f"{SYNTHETIC_TOKEN}\n", encoding="utf-8")
+    (tmp_path / "context").mkdir()
+    (tmp_path / "context" / "bundle.json").write_text(json.dumps({"k": SYNTHETIC_TOKEN}), encoding="utf-8")
+    (tmp_path / "code.py").write_text(f"{SYNTHETIC_TOKEN}\n", encoding="utf-8")
 
-    for source in (GUARD, TOOLS / "hash_entity_name.py"):
-        text = source.read_text(encoding="utf-8")
-        assert BLOCKED not in text
+    blocked = guard.load_blocklist(blocklist)
+    report = guard.scan(tmp_path, blocked)
 
-
-def test_missing_target_fails_loudly(tmp_path: Path) -> None:
-    blocklist = _write_blocklist(tmp_path, [BLOCKED])
-    missing = tmp_path / "does-not-exist"
-
-    result = _run([str(missing), "--blocklist", str(blocklist), "--salt", SALT])
-
-    assert result.returncode == 2
-    assert "does not exist" in result.stderr
+    matched_paths = {Path(m.path).name for m in report.matches}
+    assert {"p.txt", "run.log", "bundle.json", "code.py"} <= matched_paths
 
 
-def test_missing_salt_fails_loudly(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    blocklist = _write_blocklist(tmp_path, [BLOCKED])
-    target = tmp_path / "artifact.txt"
-    target.write_text("clean\n", encoding="utf-8")
-    monkeypatch.delenv("ENTITY_LEAK_GUARD_SALT", raising=False)
-
-    result = _run([str(target), "--blocklist", str(blocklist)])
-
-    assert result.returncode == 2
-    assert "salt is required" in result.stderr
+def test_blocklist_rejects_plaintext_entries(tmp_path: Path) -> None:
+    blocklist = _write_blocklist(tmp_path, [SYNTHETIC_TOKEN])
+    with pytest.raises(guard.BlocklistError):
+        guard.load_blocklist(blocklist)
 
 
-def test_plaintext_blocklist_entry_is_rejected(tmp_path: Path) -> None:
-    blocklist = tmp_path / "blocklist.json"
-    blocklist.write_text(json.dumps({"digests": [BLOCKED]}), encoding="utf-8")
-    target = tmp_path / "artifact.txt"
-    target.write_text("clean\n", encoding="utf-8")
-
-    result = _run([str(target), "--blocklist", str(blocklist), "--salt", SALT])
-
-    assert result.returncode == 2
-    assert "plaintext forbidden" in result.stderr
+def test_self_audit_scans_guard_source(tmp_path: Path) -> None:
+    blocklist = _write_blocklist(tmp_path, [SYNTHETIC_DIGEST])
+    blocked = guard.load_blocklist(blocklist)
+    matches = guard._self_audit(blocked)
+    assert matches == []

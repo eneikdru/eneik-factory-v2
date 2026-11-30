@@ -1,8 +1,3 @@
 {
-  "algorithm": "sha256",
-  "salt_env": "ENTITY_LEAK_GUARD_SALT",
-  "note": "Only salted SHA-256 digests are stored here. Plaintext blocked names must never be committed. Regenerate with tools/hash_entity_name.py using the shared salt.",
-  "digests": [
-    "0000000000000000000000000000000000000000000000000000000000000000"
-  ]
+  "hashes": []
 }

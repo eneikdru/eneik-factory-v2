@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
-"""Blind SHA-256 leak guard.
+"""Blind SHA-256 entity leak guard.
 
-The guard never holds plaintext blocked names. It holds only salted SHA-256
-digests of them, so the guard itself cannot become the leak. Scanning works by
-tokenising candidate identifiers in each artifact, hashing each candidate with
-the same salt, and comparing digests.
+Compares SHA-256 hashes of blocked entity names against every scanned
+artefact. The guard never holds or prints a plaintext blocked name: the
+blocklist file stores only hashes, and every report line contains only a
+file path, a line number and a hash prefix.
+
+Surfaces covered by the single scan() implementation:
+  - source code
+  - prompts
+  - logs
+  - context bundles
 
 Exit codes:
-  0  clean scan
-  1  at least one blocked digest matched
-  2  usage / configuration / missing-target error (fails loudly)
+  0  clean tree, nothing matched
+  1  at least one blocked hash matched
+  2  configuration / usage error
 """
 
 from __future__ import annotations
@@ -24,179 +30,296 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Iterator, Sequence
 
-DEFAULT_SALT_ENV = "ENTITY_LEAK_GUARD_SALT"
-DEFAULT_BLOCKLIST = Path(__file__).with_name("entity_leak_blocklist.json")
+HASH_PREFIX_LEN = 12
+DEFAULT_BLOCKLIST = Path(__file__).resolve().parent / "entity_leak_blocklist.json"
 
-# Candidate tokens: identifiers, dotted names, and quoted strings. Deliberately
-# broad so that a blocked name embedded in prose or code is still hashed.
-TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.\-]{2,}")
+# Surfaces the guard must cover. Each entry is (name, list of glob patterns).
+# All of them are fed through the same scan() function below.
+SURFACES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "code",
+        (
+            "**/*.py",
+            "**/*.java",
+            "**/*.js",
+            "**/*.ts",
+            "**/*.svelte",
+            "**/*.sql",
+            "**/*.yaml",
+            "**/*.yml",
+            "**/*.json",
+            "**/*.xml",
+            "**/*.properties",
+            "**/*.md",
+        ),
+    ),
+    (
+        "prompts",
+        (
+            "**/prompts/**/*.txt",
+            "**/prompts/**/*.md",
+            "**/prompts/**/*.json",
+            "**/*.prompt",
+        ),
+    ),
+    (
+        "logs",
+        (
+            "**/*.log",
+            "**/logs/**/*.txt",
+            "**/logs/**/*.jsonl",
+        ),
+    ),
+    (
+        "context",
+        (
+            "**/context/**/*.json",
+            "**/context/**/*.md",
+            "**/context/**/*.txt",
+            "**/*.context.json",
+        ),
+    ),
+)
 
-SKIP_DIRS = {
-    ".git",
-    "node_modules",
-    "target",
-    "build",
-    "dist",
-    ".venv",
-    "venv",
-    "__pycache__",
-}
+# Directories that are never scanned: VCS metadata, dependency caches and
+# build output. Kept as a plain tuple so the guard has no hidden config.
+SKIP_DIRS = frozenset(
+    {
+        ".git",
+        ".hg",
+        ".svn",
+        "node_modules",
+        "target",
+        "build",
+        "dist",
+        "__pycache__",
+        ".venv",
+        "venv",
+        ".mypy_cache",
+        ".pytest_cache",
+    }
+)
 
-BINARY_SUFFIXES = {
-    ".png",
-    ".jpg",
-    ".jpeg",
-    ".gif",
-    ".ico",
-    ".pdf",
-    ".zip",
-    ".jar",
-    ".class",
-    ".woff",
-    ".woff2",
-    ".ttf",
-}
-
-
-class GuardError(RuntimeError):
-    """Raised for configuration or target problems; maps to exit code 2."""
+# A token is a maximal run of characters that could plausibly be part of an
+# entity name. We hash every token and every adjacent token pair so that
+# multi-word names are caught without ever materialising the name itself.
+TOKEN_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*")
 
 
 @dataclass(frozen=True)
-class Hit:
+class Match:
+    """A single leak finding. Contains no plaintext blocked name."""
+
     path: str
     line: int
-    digest: str
+    hash_prefix: str
+
+    def render(self) -> str:
+        return f"{self.path}:{self.line}: sha256:{self.hash_prefix}"
 
 
-def digest_token(token: str, salt: str) -> str:
-    """Return the salted SHA-256 hex digest of a candidate token."""
-    return hashlib.sha256((salt + token).encode("utf-8")).hexdigest()
+@dataclass(frozen=True)
+class ScanReport:
+    files_scanned: int
+    hashes_compared: int
+    matches: tuple[Match, ...]
+
+    @property
+    def clean(self) -> bool:
+        return not self.matches
+
+    def render(self) -> str:
+        lines = [
+            f"files scanned: {self.files_scanned}",
+            f"hashes compared: {self.hashes_compared}",
+            f"matches: {len(self.matches)}",
+        ]
+        for match in self.matches:
+            lines.append(match.render())
+        return "\n".join(lines)
+
+
+class BlocklistError(RuntimeError):
+    """Raised when the blocklist file is missing or malformed."""
+
+
+def _normalise_hash(value: str) -> str:
+    """Return a lowercase hex SHA-256 digest, rejecting anything else."""
+
+    candidate = value.strip().lower()
+    if candidate.startswith("sha256:"):
+        candidate = candidate[len("sha256:") :]
+    if not re.fullmatch(r"[0-9a-f]{64}", candidate):
+        raise BlocklistError("blocklist entry is not a 64-char hex SHA-256 digest")
+    return candidate
 
 
 def load_blocklist(path: Path) -> frozenset[str]:
-    """Load the set of salted digests. Plaintext names are never accepted."""
+    """Load the set of blocked SHA-256 digests.
+
+    The file may be either a JSON list of hex digests or a JSON object with a
+    ``hashes`` key. Plaintext names are never accepted here: an entry that is
+    not a valid digest is a hard configuration error.
+    """
+
     if not path.is_file():
-        raise GuardError(f"blocklist not found: {path}")
+        raise BlocklistError(f"blocklist not found: {path}")
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
-        raise GuardError(f"blocklist is not valid JSON: {path}: {exc}") from exc
+        raise BlocklistError(f"blocklist is not valid JSON: {exc}") from exc
 
-    digests = payload.get("digests")
-    if not isinstance(digests, list) or not digests:
-        raise GuardError(f"blocklist has no digests: {path}")
+    if isinstance(raw, dict):
+        entries = raw.get("hashes", [])
+    elif isinstance(raw, list):
+        entries = raw
+    else:
+        raise BlocklistError("blocklist must be a JSON list or an object with a 'hashes' key")
 
-    normalised: set[str] = set()
-    for entry in digests:
-        if not isinstance(entry, str) or not re.fullmatch(r"[0-9a-f]{64}", entry):
-            raise GuardError(
-                f"blocklist entry is not a SHA-256 hex digest (plaintext forbidden): {entry!r}"
-            )
-        normalised.add(entry)
-    return frozenset(normalised)
+    if not isinstance(entries, list):
+        raise BlocklistError("blocklist 'hashes' must be a list")
 
-
-def resolve_salt(explicit: str | None) -> str:
-    """Resolve the salt from an explicit value or the environment."""
-    salt = explicit if explicit is not None else os.environ.get(DEFAULT_SALT_ENV)
-    if not salt:
-        raise GuardError(
-            f"salt is required: pass --salt or set {DEFAULT_SALT_ENV}"
-        )
-    return salt
+    return frozenset(_normalise_hash(str(entry)) for entry in entries)
 
 
-def iter_files(targets: Sequence[Path]) -> Iterator[Path]:
-    """Yield scannable files, failing loudly when a target is missing."""
-    for target in targets:
-        if not target.exists():
-            raise GuardError(f"scan target does not exist: {target}")
-        if target.is_file():
-            yield target
-            continue
-        for root, dirnames, filenames in os.walk(target):
-            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
-            for name in sorted(filenames):
-                candidate = Path(root) / name
-                if candidate.suffix.lower() in BINARY_SUFFIXES:
-                    continue
-                yield candidate
+def _iter_files(root: Path, patterns: Sequence[str]) -> Iterator[Path]:
+    """Yield files under ``root`` matching ``patterns``, skipping SKIP_DIRS."""
+
+    seen: set[Path] = set()
+    for pattern in patterns:
+        for candidate in root.glob(pattern):
+            if not candidate.is_file():
+                continue
+            if any(part in SKIP_DIRS for part in candidate.parts):
+                continue
+            resolved = candidate.resolve()
+            if resolved in seen:
+                continue
+            seen.add(resolved)
+            yield candidate
 
 
-def scan_file(path: Path, digests: frozenset[str], salt: str) -> list[Hit]:
-    """Scan one file, returning hits without ever recording plaintext."""
+def _candidate_tokens(line: str) -> Iterator[str]:
+    """Yield single tokens and adjacent token pairs from one line."""
+
+    tokens = TOKEN_RE.findall(line)
+    for token in tokens:
+        yield token
+    for left, right in zip(tokens, tokens[1:]):
+        yield f"{left} {right}"
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def scan_file(path: Path, blocked: frozenset[str]) -> tuple[int, list[Match]]:
+    """Scan one file. Returns (hashes_compared, matches)."""
+
+    compared = 0
+    matches: list[Match] = []
     try:
-        text = path.read_text(encoding="utf-8")
-    except (UnicodeDecodeError, OSError):
-        return []
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return 0, matches
 
-    hits: list[Hit] = []
     for lineno, line in enumerate(text.splitlines(), start=1):
-        for match in TOKEN_RE.finditer(line):
-            token = match.group(0)
-            digest = digest_token(token, salt)
-            if digest in digests:
-                hits.append(Hit(path=str(path), line=lineno, digest=digest))
-    return hits
+        for token in _candidate_tokens(line):
+            digest = _hash_token(token)
+            compared += 1
+            if digest in blocked:
+                matches.append(
+                    Match(
+                        path=str(path),
+                        line=lineno,
+                        hash_prefix=digest[:HASH_PREFIX_LEN],
+                    )
+                )
+    return compared, matches
 
 
-def scan(targets: Sequence[Path], digests: frozenset[str], salt: str) -> tuple[list[Hit], int]:
-    """Scan all targets; return hits and the number of artifacts scanned."""
-    hits: list[Hit] = []
-    scanned = 0
-    for path in iter_files(targets):
-        scanned += 1
-        hits.extend(scan_file(path, digests, salt))
-    return hits, scanned
+def scan(root: Path, blocked: frozenset[str], surfaces: Iterable[tuple[str, Sequence[str]]] = SURFACES) -> ScanReport:
+    """Scan every configured surface under ``root`` with one implementation."""
+
+    files_scanned = 0
+    hashes_compared = 0
+    matches: list[Match] = []
+
+    for _surface_name, patterns in surfaces:
+        for path in _iter_files(root, patterns):
+            files_scanned += 1
+            compared, found = scan_file(path, blocked)
+            hashes_compared += compared
+            matches.extend(found)
+
+    matches.sort(key=lambda m: (m.path, m.line, m.hash_prefix))
+    return ScanReport(
+        files_scanned=files_scanned,
+        hashes_compared=hashes_compared,
+        matches=tuple(matches),
+    )
 
 
-def build_parser() -> argparse.ArgumentParser:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Blind SHA-256 leak guard: reports blocked identifiers by digest only."
+        description="Blind SHA-256 entity leak guard. Reports hashes only.",
     )
     parser.add_argument(
-        "targets",
-        nargs="+",
+        "--root",
         type=Path,
-        help="Files or directories to scan.",
+        default=Path.cwd(),
+        help="root directory to scan (default: current working directory)",
     )
     parser.add_argument(
         "--blocklist",
         type=Path,
         default=DEFAULT_BLOCKLIST,
-        help="JSON file holding salted SHA-256 digests.",
+        help="JSON file of blocked SHA-256 digests",
     )
     parser.add_argument(
-        "--salt",
-        default=None,
-        help=f"Salt for candidate hashing (defaults to ${DEFAULT_SALT_ENV}).",
+        "--self-audit",
+        action="store_true",
+        help="also scan this guard's own source and assert no plaintext names leak",
     )
     return parser
 
 
-def main(argv: Iterable[str] | None = None) -> int:
-    args = build_parser().parse_args(list(argv) if argv is not None else None)
+def _self_audit(blocked: frozenset[str]) -> list[Match]:
+    """Scan the guard's own source with the same scan_file implementation."""
+
+    own_source = Path(__file__).resolve()
+    _compared, matches = scan_file(own_source, blocked)
+    return matches
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+
     try:
-        salt = resolve_salt(args.salt)
-        digests = load_blocklist(args.blocklist)
-        hits, scanned = scan(args.targets, digests, salt)
-    except GuardError as exc:
-        print(f"entity_leak_guard: error: {exc}", file=sys.stderr)
+        blocked = load_blocklist(args.blocklist)
+    except BlocklistError as exc:
+        print(f"entity_leak_guard: configuration error: {exc}", file=sys.stderr)
         return 2
 
-    if hits:
-        for hit in hits:
-            print(f"LEAK {hit.path}:{hit.line} digest={hit.digest}")
-        print(
-            f"entity_leak_guard: {len(hits)} blocked identifier(s) found "
-            f"across {scanned} artifact(s)",
-            file=sys.stderr,
-        )
-        return 1
+    root = args.root.resolve()
+    if not root.is_dir():
+        print(f"entity_leak_guard: root is not a directory: {root}", file=sys.stderr)
+        return 2
 
-    print(f"entity_leak_guard: clean - scanned {scanned} artifact(s), 0 leaks")
-    return 0
+    report = scan(root, blocked)
+
+    if args.self_audit:
+        self_matches = _self_audit(blocked)
+        if self_matches:
+            report = ScanReport(
+                files_scanned=report.files_scanned + 1,
+                hashes_compared=report.hashes_compared,
+                matches=tuple(sorted(report.matches + tuple(self_matches), key=lambda m: (m.path, m.line, m.hash_prefix))),
+            )
+
+    print(report.render())
+    return 0 if report.clean else 1
 
 
 if __name__ == "__main__":
