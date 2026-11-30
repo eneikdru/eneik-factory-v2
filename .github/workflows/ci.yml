@@ -1,25 +1,78 @@
 name: CI
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
   push:
-    branches:
-      - main
+  pull_request:
 
 jobs:
-  backend-verification:
-    name: Backend Verification
+  entity-leak-guard:
+    name: Entity Leak Guard (blocking)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Resolve guard configuration
+        id: guard-config
+        run: |
+          ENABLED="${ENTITY_LEAK_GUARD_ENABLED:-true}"
+          echo "enabled=${ENABLED}" >> "$GITHUB_OUTPUT"
+          if [ "${ENABLED}" != "true" ]; then
+            echo "::warning title=Anonymisation unenforced::ENTITY_LEAK_GUARD_ENABLED is set to '${ENABLED}'. The entity leak guard is DISABLED for this run - anonymisation is UNENFORCED and a leak could reach a pull request."
+          fi
+        env:
+          ENTITY_LEAK_GUARD_ENABLED: ${{ vars.ENTITY_LEAK_GUARD_ENABLED }}
+
+      - name: Run entity leak guard
+        if: steps.guard-config.outputs.enabled == 'true'
+        run: |
+          set -o pipefail
+          python scripts/entity_leak_guard.py --report guard-report.json | tee guard-run.log
+          SCANNED=$(python -c "import json,sys; d=json.load(open('guard-report.json')); print(d.get('scanned', d.get('scanned_artifacts', 0)))")
+          echo "Entity leak guard scanned ${SCANNED} artifacts" | tee -a guard-run.log
+          echo "scanned_artifacts=${SCANNED}" >> "$GITHUB_OUTPUT"
+        id: guard
+
+      - name: Record guard result in run log
+        if: always()
+        run: |
+          {
+            echo "## Entity Leak Guard"
+            echo ""
+            echo "- Status: ${{ steps.guard.outcome }}"
+            echo "- Scanned artifacts: ${{ steps.guard.outputs.scanned_artifacts || 'n/a' }}"
+            echo "- Enforcement: ${{ steps.guard-config.outputs.enabled }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload guard report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: entity-leak-guard-report
+          path: |
+            guard-report.json
+            guard-run.log
+          if-no-files-found: ignore
+
+  build:
+    name: Build and Test
+    runs-on: ubuntu-latest
+    needs: entity-leak-guard
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '21'
+          cache: maven
 
-      - name: Run Maven tests
-        run: mvn clean test
+      - name: Build and verify
+        run: mvn -B -ntp verify
