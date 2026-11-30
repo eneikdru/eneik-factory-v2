@@ -1,0 +1,5 @@
+{
+  "_comment": "Salted SHA-256 digests only. No plaintext entity names are stored here.",
+  "salt_env": "ENTITY_LEAK_GUARD_SALT",
+  "digests": []
+}
