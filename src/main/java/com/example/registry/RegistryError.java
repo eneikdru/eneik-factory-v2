@@ -1,32 +1,29 @@
 package com.example.registry;
 
 /**
- * Machine-readable registry error codes.
+ * Machine-readable ingestion error codes.
  *
- * <p>Every code is deliberately name-free: an error may identify a code (ENT-xxx),
- * a slot (SLOT-xx) or a file offset, but never a real entity name. This is the
- * blind-leak invariant of the ontology catalogue (EWO-01).
+ * <p>Every code names only a coded identifier (ENT-xxx / SLOT-xx) or a file offset.
+ * A real entity name must never appear in an error payload.
  */
 public enum RegistryError {
 
-    /** A catalogue entry has no code field at all. */
-    MISSING_CODE,
+    MISSING_CODE("missing_code"),
+    DUPLICATE_CODE("duplicate_code"),
+    INVALID_CODE_FORMAT("invalid_code_format"),
+    MISSING_SLOT("missing_slot"),
+    INVALID_SLOT_FORMAT("invalid_slot_format"),
+    FREE_TEXT_IN_CODED_FIELD("free_text_in_coded_field"),
+    INVALID_WEIGHT("invalid_weight"),
+    MALFORMED_CATALOGUE("malformed_catalogue");
 
-    /** Two catalogue entries carry the same code. */
-    DUPLICATE_CODE,
+    private final String wireName;
 
-    /** A coded field (code or slot) contains free text instead of a coded token. */
-    FREE_TEXT_IN_CODED_FIELD,
+    RegistryError(String wireName) {
+        this.wireName = wireName;
+    }
 
-    /** A code does not match the ENT-xxx shape. */
-    MALFORMED_CODE,
-
-    /** A slot does not match the SLOT-xx shape or is outside SLOT-00..SLOT-12. */
-    MALFORMED_SLOT,
-
-    /** A weight is missing, non-numeric, or outside its tier bounds. */
-    INVALID_WEIGHT,
-
-    /** The catalogue file could not be read or parsed as JSON. */
-    UNREADABLE_CATALOGUE
+    public String wireName() {
+        return wireName;
+    }
 }
