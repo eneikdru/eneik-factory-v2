@@ -1,0 +1,277 @@
+openapi: 3.1.0
+info:
+  title: Eneik Factory Internal API
+  version: 1.0.0
+  description: |
+    Shared internal API contract for operator surfaces.
+
+    This document is the single source of truth for the run-status contract
+    consumed by both the backend (BARCAN-TAG-02) and the operator UI
+    (BARCAN-TAG-11). It is a specification only; it does not describe or
+    expose any internal worker implementation details.
+
+    Design notes:
+    - Status polling is cheap: `GET /api/runs/{runId}/status` returns a
+      compact projection carrying a monotonic `version` instead of the full
+      transition history. Consumers poll this endpoint and only re-fetch the
+      full run detail when `version` advances.
+    - `version` is monotonically non-decreasing for a given run and is bumped
+      on every persisted state transition.
+servers:
+  - url: /
+    description: Same-origin internal API
+tags:
+  - name: Runs
+    description: Orchestration run status and detail
+paths:
+  /api/runs/{runId}/status:
+    get:
+      operationId: getRunStatus
+      summary: Get the compact status projection for a run
+      description: |
+        Returns a cheap status projection for the given run. When no
+        transition has occurred since the caller's last poll, the response is
+        small and carries the same monotonic `version`; consumers compare
+        `version` to decide whether to re-fetch full detail.
+      tags:
+        - Runs
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          description: Current run status projection
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatusView'
+        '404':
+          $ref: '#/components/responses/UnknownRun'
+        '503':
+          $ref: '#/components/responses/DatastoreUnavailable'
+  /api/runs/{runId}:
+    get:
+      operationId: getRun
+      summary: Get full run detail
+      description: |
+        Returns the full run detail including stage executions and attempt
+        counts. Intended to be fetched only when the status projection's
+        `version` has advanced.
+      tags:
+        - Runs
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          description: Full run detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunDetailView'
+        '404':
+          $ref: '#/components/responses/UnknownRun'
+        '503':
+          $ref: '#/components/responses/DatastoreUnavailable'
+  /api/runs/{runId}/transitions:
+    post:
+      operationId: requestRunTransition
+      summary: Request a run state transition
+      description: |
+        Requests a transition of the run to a new status. The transition is
+        validated against the run state machine; an illegal transition is
+        rejected with 409 and no state change is persisted.
+      tags:
+        - Runs
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunTransitionRequest'
+      responses:
+        '200':
+          description: Transition accepted; returns the updated status projection
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatusView'
+        '404':
+          $ref: '#/components/responses/UnknownRun'
+        '409':
+          $ref: '#/components/responses/IllegalTransition'
+        '503':
+          $ref: '#/components/responses/DatastoreUnavailable'
+components:
+  parameters:
+    RunId:
+      name: runId
+      in: path
+      required: true
+      description: Opaque run identifier
+      schema:
+        type: string
+        format: uuid
+  responses:
+    UnknownRun:
+      description: No run exists for the given run id
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: UNKNOWN_RUN
+            message: Run not found
+    IllegalTransition:
+      description: The requested transition is not permitted from the current status
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: ILLEGAL_TRANSITION
+            message: Transition from RUNNING to QUEUED is not permitted
+    DatastoreUnavailable:
+      description: The run datastore is unavailable
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: DATASTORE_UNAVAILABLE
+            message: Run datastore is temporarily unavailable
+  schemas:
+    RunStatus:
+      type: string
+      description: Lifecycle status of a run
+      enum:
+        - QUEUED
+        - RUNNING
+        - SUCCEEDED
+        - FAILED
+        - CANCELLED
+    StageStatus:
+      type: string
+      description: Lifecycle status of a single stage execution
+      enum:
+        - PENDING
+        - RUNNING
+        - SUCCEEDED
+        - FAILED
+        - SKIPPED
+    RunStatusView:
+      type: object
+      description: |
+        Compact status projection. Carries the run id, current stage, last
+        completed stage, attempt counts and failure reason when present. Does
+        not carry full transition history.
+      required:
+        - runId
+        - status
+        - version
+        - attemptCount
+      properties:
+        runId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/RunStatus'
+        currentStage:
+          type: [string, 'null']
+          description: Identifier of the stage currently executing, if any
+        lastCompletedStage:
+          type: [string, 'null']
+          description: Identifier of the most recently completed stage, if any
+        attemptCount:
+          type: integer
+          minimum: 0
+          description: Total number of stage attempts recorded for the run
+        failureReason:
+          type: [string, 'null']
+          description: Human-readable failure reason, present only when status is FAILED
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Monotonically non-decreasing version, bumped on every persisted
+            transition. Consumers compare this value to decide whether to
+            re-fetch full run detail.
+    StageExecutionView:
+      type: object
+      description: A single stage execution within a run
+      required:
+        - stage
+        - status
+        - attemptCount
+      properties:
+        stage:
+          type: string
+          description: Stage identifier
+        status:
+          $ref: '#/components/schemas/StageStatus'
+        attemptCount:
+          type: integer
+          minimum: 0
+        failureReason:
+          type: [string, 'null']
+    RunDetailView:
+      type: object
+      description: Full run detail including per-stage executions
+      required:
+        - runId
+        - status
+        - version
+        - attemptCount
+        - stages
+      properties:
+        runId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/RunStatus'
+        currentStage:
+          type: [string, 'null']
+        lastCompletedStage:
+          type: [string, 'null']
+        attemptCount:
+          type: integer
+          minimum: 0
+        failureReason:
+          type: [string, 'null']
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+        stages:
+          type: array
+          items:
+            $ref: '#/components/schemas/StageExecutionView'
+    RunTransitionRequest:
+      type: object
+      description: Request to transition a run to a new status
+      required:
+        - targetStatus
+      properties:
+        targetStatus:
+          $ref: '#/components/schemas/RunStatus'
+        reason:
+          type: [string, 'null']
+          description: Optional reason recorded with the transition
+    ErrorResponse:
+      type: object
+      description: Standard error envelope
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable error code
+          enum:
+            - UNKNOWN_RUN
+            - ILLEGAL_TRANSITION
+            - DATASTORE_UNAVAILABLE
+        message:
+          type: string
+          description: Human-readable error message
