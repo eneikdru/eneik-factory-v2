@@ -1,16 +1,12 @@
 package com.eneik.factory.weights;
 
-import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
 /**
- * One tier's slice of the read model: the tier echoed back plus its entities
- * sorted by effective weight descending.
+ * Read-model projection of the effective weights for a single tier.
  *
- * <p>An empty tier is represented by an empty (never null) entity list, so the
- * caller can distinguish "tier exists but has no entities" from "tier does not
- * exist" (which is an {@link UnknownTierException}).</p>
+ * <p>The tier is always echoed, even when {@code entities} is empty.
  */
 public final class TierWeightView {
 
@@ -19,8 +15,7 @@ public final class TierWeightView {
 
     public TierWeightView(Tier tier, List<WeightedEntity> entities) {
         this.tier = Objects.requireNonNull(tier, "tier");
-        this.entities = Collections.unmodifiableList(
-                Objects.requireNonNull(entities, "entities"));
+        this.entities = List.copyOf(Objects.requireNonNull(entities, "entities"));
     }
 
     public Tier tier() {
@@ -31,8 +26,7 @@ public final class TierWeightView {
         return entities;
     }
 
-    @Override
-    public String toString() {
-        return "TierWeightView{tier=" + tier + ", entities=" + entities + '}';
+    public boolean isEmpty() {
+        return entities.isEmpty();
     }
 }
