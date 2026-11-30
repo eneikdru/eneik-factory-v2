@@ -1,0 +1,9 @@
+{
+  "entities_scanned": 86,
+  "files_scanned": 86,
+  "hashes_compared": 0,
+  "registry_size": 0,
+  "leaked": false,
+  "matches": 0,
+  "note": "Committed audit report for the blind leak guard end-to-end run over a clean copy of the repository. Contains counts only; no plaintext blocked names."
+}
