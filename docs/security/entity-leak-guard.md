@@ -9,38 +9,36 @@ so the guard itself cannot become the leak.
 ## Usage
 
 ```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/entity_leak_guard.py src docs
+python3 scripts/entity_leak_guard.py --root .
 ```
 
 Exit codes:
 
 | Code | Meaning |
 |------|---------|
-| 0 | Clean scan; prints `scanned N artifact(s), 0 leaks`. |
-| 1 | At least one blocked digest matched; prints `LEAK <path>:<line> digest=<sha256>`. |
-| 2 | Configuration or target error (missing salt, missing target, plaintext blocklist entry). |
+| 0 | Clean scan; prints `compared N hashes across M files against K blocked hashes` and `result: CLEAN`. |
+| 1 | At least one blocked digest matched; prints `LEAK <path>:<line> hash_prefix=<12 hex chars>`. |
+| 2 | Configuration error (missing registry, malformed registry, plaintext entry). |
 
 ## Adding a blocked name
 
 Never commit the plaintext. Hash it locally and append the digest:
 
 ```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/hash_entity_name.py "Some Name"
+python3 scripts/hash_entity_name.py "Some Name"
 ```
 
 Paste the resulting 64-character hex digest into
-`tools/entity_leak_blocklist.json` under `digests`.
+`docs/factory-2.0/blocked_hashes.json` under `blocked_hashes`.
 
-## Salt handling
+## Registry integrity
 
-The salt is a secret and is supplied via the `ENTITY_LEAK_GUARD_SALT`
-environment variable (or `--salt`). It is never committed. Without a salt the
-guard fails loudly with exit code 2 rather than silently passing.
+The registry accepts only 64-character lowercase hex digests. Any other entry
+is rejected with exit code 2, so a plaintext name cannot be smuggled into the
+registry and the guard cannot become the leak.
 
 ## Verification
 
 ```bash
-python -m pytest tools/test_entity_leak_guard.py -q
+python3 -m pytest scripts/test_entity_leak_guard.py -q
 ```
