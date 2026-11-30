@@ -1,46 +1,55 @@
-# Blind SHA-256 Entity Leak Guard
+# Entity Leak Guard (Blind SHA-256 Scanner)
 
 ## Purpose
 
-Prevent real entity names from leaking into code, prompts, logs, or context.
-The guard is *blind*: it stores only salted SHA-256 digests of blocked names,
-so the guard itself cannot become the leak.
+`scripts/entity_leak_guard.py` is a hard blocking gate that detects blocked
+entity names in scanned artefacts **without ever holding or printing a
+plaintext name**. It compares SHA-256 hashes of candidate tokens against a
+registry of blocked hashes.
+
+## Blindness invariant
+
+The guard's own source, stdout and log output contain hashes and file
+references only. The blocked-hash registry (`docs/factory-2.0/blocked_hashes.json`)
+stores 64-character hex digests, never plaintext names. A match is reported as:
+
+```
+<path>:<line>:<hash_prefix>
+```
+
+where `hash_prefix` is the first 12 hex characters of the SHA-256 digest.
+
+## Covered surfaces
+
+A single implementation covers code, prompts, logs and context bundles. The
+default surface set is `src`, `scripts`, `docs`, `frontend`, `logs`, `context`,
+`contexts`, `prompts`. Additional surfaces can be added with `--surface`.
 
 ## Usage
 
 ```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/entity_leak_guard.py src docs
+python3 scripts/entity_leak_guard.py --root .
 ```
 
 Exit codes:
 
-| Code | Meaning |
-|------|---------|
-| 0 | Clean scan; prints `scanned N artifact(s), 0 leaks`. |
-| 1 | At least one blocked digest matched; prints `LEAK <path>:<line> digest=<sha256>`. |
-| 2 | Configuration or target error (missing salt, missing target, plaintext blocklist entry). |
-
-## Adding a blocked name
-
-Never commit the plaintext. Hash it locally and append the digest:
-
-```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/hash_entity_name.py "Some Name"
-```
-
-Paste the resulting 64-character hex digest into
-`tools/entity_leak_blocklist.json` under `digests`.
-
-## Salt handling
-
-The salt is a secret and is supplied via the `ENTITY_LEAK_GUARD_SALT`
-environment variable (or `--salt`). It is never committed. Without a salt the
-guard fails loudly with exit code 2 rather than silently passing.
+- `0` - clean tree; the report states how many files and hashes were compared.
+- `1` - at least one blocked hash matched.
+- `2` - configuration or usage error.
 
 ## Verification
 
 ```bash
-python -m pytest tools/test_entity_leak_guard.py -q
+python3 scripts/entity_leak_guard.py --root .
 ```
+
+Expected on a clean tree: exit `0` and a final line of the form
+`entity_leak_guard: files_scanned=<N> hashes_compared=<M> matches=0`.
+
+## Falsification test
+
+An injected blocked token must cause a non-zero exit and a report containing
+only the file path, line number and hash prefix. The test computes the SHA-256
+of a synthetic token, writes it into a temporary blocked-hash registry, injects
+the token into a temporary file, and asserts the guard exits `1` while the
+plaintext token never appears in the guard's output.
