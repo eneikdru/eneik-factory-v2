@@ -8,6 +8,18 @@ on:
       - main
 
 jobs:
+  entity-leak-guard:
+    name: Blind entity leak guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run blind SHA-256 leak guard
+        run: python scripts/entity_leak_guard.py
+      - name: Falsification tests for the leak guard
+        run: python -m unittest scripts/test_entity_leak_guard.py
   backend-verification:
     name: Backend Verification
     runs-on: ubuntu-latest
