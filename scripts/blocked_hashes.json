@@ -1,4 +1,0 @@
-{
-  "_comment": "Blocked-name registry. Entries are SHA-256 digests only; plaintext names are never stored here. Add a digest with: python3 -c \"import hashlib,sys;print(hashlib.sha256(sys.argv[1].encode()).hexdigest())\" <name>",
-  "blocked_sha256": []
-}
