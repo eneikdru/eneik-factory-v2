@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "description": "Weighted entity registry data set. Each entity declares only its tier; base and max weights are resolved from tier-weights.json.",
+  "entities": [
+    {
+      "code": "CORE_ONTOLOGY",
+      "tier": "T3"
+    },
+    {
+      "code": "DOMAIN_MODEL",
+      "tier": "T3"
+    },
+    {
+      "code": "SERVICE_CONTRACT",
+      "tier": "T2"
+    },
+    {
+      "code": "DATA_PIPELINE",
+      "tier": "T2"
+    },
+    {
+      "code": "UI_COMPONENT",
+      "tier": "T1"
+    },
+    {
+      "code": "DOC_SNIPPET",
+      "tier": "T1"
+    }
+  ]
+}

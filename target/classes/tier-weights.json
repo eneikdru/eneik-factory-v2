@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "description": "Single source of truth for entity tier weights. No other file may declare these numeric constants.",
+  "tiers": {
+    "T3": {
+      "baseWeight": 5.0,
+      "maxWeight": 8.0
+    },
+    "T2": {
+      "baseWeight": 2.5,
+      "maxWeight": 4.0
+    },
+    "T1": {
+      "baseWeight": 1.0,
+      "maxWeight": 1.5
+    }
+  }
+}
