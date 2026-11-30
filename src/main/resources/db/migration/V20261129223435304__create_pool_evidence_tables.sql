@@ -1,60 +1,78 @@
--- Evidence baseline: pool dispatch telemetry and Shadow A/B run outcomes.
--- Every dispatch, every attempt, and every A/B arm outcome is stored together
--- with the configuration version in force, so scoring and calibration operate
--- on recorded evidence rather than impressions.
+-- Pool evidence baseline: dispatch telemetry and Shadow A/B outcomes.
+-- Version reserved by the orchestrator; do not renumber.
 
-CREATE TABLE pool_dispatch (
-    id                  BIGSERIAL    PRIMARY KEY,
+CREATE TABLE pool_dispatch_evidence (
+    id                  BIGSERIAL PRIMARY KEY,
     task_identity       VARCHAR(128) NOT NULL,
     correlation_id      VARCHAR(128) NOT NULL,
     worker_id           VARCHAR(128) NOT NULL,
-    config_version      VARCHAR(64)  NOT NULL,
-    dispatched_at       TIMESTAMPTZ  NOT NULL,
-    CONSTRAINT uq_pool_dispatch_correlation UNIQUE (correlation_id)
-);
-
-CREATE INDEX ix_pool_dispatch_task_identity ON pool_dispatch (task_identity);
-CREATE INDEX ix_pool_dispatch_config_version ON pool_dispatch (config_version);
-
-CREATE TABLE pool_dispatch_attempt (
-    id                  BIGSERIAL    PRIMARY KEY,
-    dispatch_id         BIGINT       NOT NULL REFERENCES pool_dispatch (id) ON DELETE CASCADE,
-    task_identity       VARCHAR(128) NOT NULL,
-    attempt_no          INTEGER      NOT NULL CHECK (attempt_no >= 1),
-    worker_id           VARCHAR(128) NOT NULL,
-    outcome             VARCHAR(32)  NOT NULL CHECK (outcome IN ('SUCCEEDED', 'FAILED', 'ABANDONED')),
-    duration_ms         BIGINT       NOT NULL CHECK (duration_ms >= 0),
-    config_version      VARCHAR(64)  NOT NULL,
-    recorded_at         TIMESTAMPTZ  NOT NULL,
-    CONSTRAINT uq_pool_dispatch_attempt UNIQUE (dispatch_id, attempt_no)
-);
-
-CREATE INDEX ix_pool_dispatch_attempt_task_identity ON pool_dispatch_attempt (task_identity);
-CREATE INDEX ix_pool_dispatch_attempt_config_version ON pool_dispatch_attempt (config_version);
-
-CREATE TABLE ab_run (
-    id                  BIGSERIAL    PRIMARY KEY,
-    correlation_id      VARCHAR(128) NOT NULL,
     task_input_ref      VARCHAR(256) NOT NULL,
     config_version      VARCHAR(64)  NOT NULL,
-    window_started_at   TIMESTAMPTZ  NOT NULL,
-    window_closed_at    TIMESTAMPTZ  NULL,
-    CONSTRAINT uq_ab_run_correlation UNIQUE (correlation_id),
-    CONSTRAINT ck_ab_run_window_order CHECK (window_closed_at IS NULL OR window_closed_at >= window_started_at)
+    outcome             VARCHAR(32)  NOT NULL,
+    duration_ms         BIGINT       NOT NULL,
+    attempt_no          INTEGER      NOT NULL DEFAULT 1,
+    recorded_at         TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    CONSTRAINT ck_pool_dispatch_outcome
+        CHECK (outcome IN ('SUCCESS', 'FAILURE', 'TIMEOUT', 'CANCELLED')),
+    CONSTRAINT ck_pool_dispatch_duration
+        CHECK (duration_ms >= 0),
+    CONSTRAINT ck_pool_dispatch_attempt
+        CHECK (attempt_no >= 1)
 );
 
-CREATE INDEX ix_ab_run_config_version ON ab_run (config_version);
+CREATE INDEX ix_pool_dispatch_task_identity
+    ON pool_dispatch_evidence (task_identity);
 
-CREATE TABLE ab_run_arm_outcome (
-    id                  BIGSERIAL    PRIMARY KEY,
-    ab_run_id           BIGINT       NOT NULL REFERENCES ab_run (id) ON DELETE CASCADE,
-    arm                 VARCHAR(16)  NOT NULL CHECK (arm IN ('CONTROL', 'TREATMENT')),
+CREATE INDEX ix_pool_dispatch_correlation
+    ON pool_dispatch_evidence (correlation_id);
+
+CREATE INDEX ix_pool_dispatch_config_window
+    ON pool_dispatch_evidence (config_version, recorded_at);
+
+CREATE TABLE ab_run_outcome (
+    id                  BIGSERIAL PRIMARY KEY,
+    correlation_id      VARCHAR(128) NOT NULL,
+    arm                 VARCHAR(16)  NOT NULL,
+    task_input_ref      VARCHAR(256) NOT NULL,
     worker_id           VARCHAR(128) NOT NULL,
-    outcome             VARCHAR(32)  NOT NULL CHECK (outcome IN ('SUCCEEDED', 'FAILED', 'ABANDONED')),
-    duration_ms         BIGINT       NOT NULL CHECK (duration_ms >= 0),
     config_version      VARCHAR(64)  NOT NULL,
-    recorded_at         TIMESTAMPTZ  NOT NULL,
-    CONSTRAINT uq_ab_run_arm_outcome UNIQUE (ab_run_id, arm)
+    outcome             VARCHAR(32)  NOT NULL,
+    duration_ms         BIGINT       NOT NULL,
+    recorded_at         TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    CONSTRAINT ck_ab_run_arm
+        CHECK (arm IN ('CONTROL', 'TREATMENT')),
+    CONSTRAINT ck_ab_run_outcome
+        CHECK (outcome IN ('SUCCESS', 'FAILURE', 'TIMEOUT', 'CANCELLED')),
+    CONSTRAINT ck_ab_run_duration
+        CHECK (duration_ms >= 0),
+    CONSTRAINT uq_ab_run_correlation_arm
+        UNIQUE (correlation_id, arm)
 );
 
-CREATE INDEX ix_ab_run_arm_outcome_config_version ON ab_run_arm_outcome (config_version);
+CREATE INDEX ix_ab_run_correlation
+    ON ab_run_outcome (correlation_id);
+
+CREATE INDEX ix_ab_run_config_window
+    ON ab_run_outcome (config_version, recorded_at);
+
+CREATE TABLE task_attempt (
+    id                  BIGSERIAL PRIMARY KEY,
+    task_identity       VARCHAR(128) NOT NULL,
+    attempt_no          INTEGER      NOT NULL,
+    worker_id           VARCHAR(128) NOT NULL,
+    config_version      VARCHAR(64)  NOT NULL,
+    outcome             VARCHAR(32)  NOT NULL,
+    duration_ms         BIGINT       NOT NULL,
+    recorded_at         TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    CONSTRAINT ck_task_attempt_no
+        CHECK (attempt_no >= 1),
+    CONSTRAINT ck_task_attempt_outcome
+        CHECK (outcome IN ('SUCCESS', 'FAILURE', 'TIMEOUT', 'CANCELLED')),
+    CONSTRAINT ck_task_attempt_duration
+        CHECK (duration_ms >= 0),
+    CONSTRAINT uq_task_attempt_identity_no
+        UNIQUE (task_identity, attempt_no)
+);
+
+CREATE INDEX ix_task_attempt_identity
+    ON task_attempt (task_identity);
