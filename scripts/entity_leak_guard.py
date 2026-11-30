@@ -15,7 +15,12 @@ Design invariants (BARCAN-TAG-07):
 
 Usage:
     python3 scripts/entity_leak_guard.py [--root PATH] [--registry PATH]
-                                          [--json] [--quiet]
+                                          [--salt-env NAME] [--json] [--quiet]
+
+The salt is a secret supplied out-of-band (environment variable, default
+ENTITY_LEAK_GUARD_SALT). It is never committed and never printed. Without a
+salt the guard still runs in unsalted mode but warns on stderr, because an
+unsalted SHA-256 of a short name is reversible via rainbow tables.
 """
 
 from __future__ import annotations
@@ -84,6 +89,8 @@ BINARY_EXTENSIONS: Set[str] = {
 MAX_FILE_BYTES = 8 * 1024 * 1024  # 8 MiB per file; larger files are skipped.
 HASH_PREFIX_LEN = 12
 
+DEFAULT_SALT_ENV = "ENTITY_LEAK_GUARD_SALT"
+
 # A token is a maximal run of characters that could plausibly form a name.
 # We hash every candidate token and every adjacent token pair so that names
 # containing separators (spaces, dots, dashes) are still matched without the
@@ -144,10 +151,16 @@ class RegistryError(RuntimeError):
 # ---------------------------------------------------------------------------
 
 
-def sha256_hex(value: str) -> str:
-    """Return the lowercase hex SHA-256 digest of a UTF-8 string."""
+def sha256_hex(value: str, salt: str = "") -> str:
+    """Return the lowercase hex SHA-256 digest of ``salt`` + ``value``.
 
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+    The salt is prepended so that a digest computed with a secret salt cannot
+    be matched against a precomputed rainbow table of unsalted short names.
+    An empty salt reproduces the legacy unsalted digest.
+    """
+
+    payload = (salt + value).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
 
 
 def normalise_hash(value: str) -> str:
@@ -274,11 +287,12 @@ def scan_line(
     path: str,
     line_number: int,
     report: ScanReport,
+    salt: str = "",
 ) -> None:
     """Hash every candidate on ``line`` and record any registry hit."""
 
     for candidate in iter_candidate_tokens(line):
-        digest = sha256_hex(candidate)
+        digest = sha256_hex(candidate, salt)
         report.hashes_compared += 1
         if digest in blocked:
             report.matches.append(
@@ -290,7 +304,12 @@ def scan_line(
             )
 
 
-def scan_file(path: str, blocked: Set[str], report: ScanReport) -> None:
+def scan_file(
+    path: str,
+    blocked: Set[str],
+    report: ScanReport,
+    salt: str = "",
+) -> None:
     """Scan a single file, recording matches into ``report``."""
 
     try:
@@ -304,7 +323,7 @@ def scan_file(path: str, blocked: Set[str], report: ScanReport) -> None:
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
             report.files_scanned += 1
             for line_number, line in enumerate(handle, start=1):
-                scan_line(line, blocked, path, line_number, report)
+                scan_line(line, blocked, path, line_number, report, salt)
     except OSError:
         return
 
@@ -318,13 +337,14 @@ def scan(
     root: str,
     blocked: Set[str],
     files: Optional[Iterable[str]] = None,
+    salt: str = "",
 ) -> ScanReport:
     """Scan ``root`` (or an explicit ``files`` list) against ``blocked``."""
 
     report = ScanReport(registry_size=len(blocked))
     targets: Iterable[str] = files if files is not None else iter_scannable_files(root)
     for path in targets:
-        scan_file(path, blocked, report)
+        scan_file(path, blocked, report, salt)
     return report
 
 
@@ -373,6 +393,15 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="suppress the report; rely on the exit code only",
     )
+    parser.add_argument(
+        "--salt-env",
+        default=DEFAULT_SALT_ENV,
+        help=(
+            "name of the environment variable holding the secret salt "
+            "(default: %s); the salt value itself is never printed"
+            % DEFAULT_SALT_ENV
+        ),
+    )
     return parser
 
 
@@ -385,7 +414,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("entity_leak_guard: %s" % exc, file=sys.stderr)
         return 2
 
-    report = scan(args.root, blocked)
+    salt = os.environ.get(args.salt_env, "")
+    if not salt:
+        print(
+            "entity_leak_guard: warning: %s is not set; running unsalted "
+            "(digests are rainbow-table reversible)" % args.salt_env,
+            file=sys.stderr,
+        )
+
+    report = scan(args.root, blocked, salt=salt)
 
     if not args.quiet:
         if args.as_json:
