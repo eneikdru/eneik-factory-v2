@@ -63,3 +63,41 @@ CREATE INDEX ix_evidence_dispatch_attempt_config_recorded
 
 CREATE INDEX ix_evidence_dispatch_attempt_task
     ON evidence_dispatch_attempt (task_identity_id);
+
+CREATE TABLE evidence_ab_arm_outcome (
+    ab_outcome_id     UUID         NOT NULL,
+    correlation_id    UUID         NOT NULL,
+    task_identity_id  UUID         NOT NULL,
+    task_input_ref    VARCHAR(255) NOT NULL,
+    ab_arm            VARCHAR(16)  NOT NULL,
+    worker_id         VARCHAR(128) NOT NULL,
+    duration_ms       BIGINT       NOT NULL,
+    outcome           VARCHAR(32)  NOT NULL,
+    config_version    VARCHAR(64)  NOT NULL,
+    recorded_at       TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    CONSTRAINT pk_evidence_ab_arm_outcome PRIMARY KEY (ab_outcome_id),
+    CONSTRAINT fk_evidence_ab_arm_outcome_task
+        FOREIGN KEY (task_identity_id)
+        REFERENCES evidence_task_identity (task_identity_id),
+    CONSTRAINT fk_evidence_ab_arm_outcome_config
+        FOREIGN KEY (config_version)
+        REFERENCES evidence_config_window (config_version),
+    CONSTRAINT uq_evidence_ab_arm_outcome_correlation_arm
+        UNIQUE (correlation_id, ab_arm),
+    CONSTRAINT ck_evidence_ab_arm_outcome_arm CHECK (
+        ab_arm IN ('control', 'treatment')
+    ),
+    CONSTRAINT ck_evidence_ab_arm_outcome_duration CHECK (duration_ms >= 0),
+    CONSTRAINT ck_evidence_ab_arm_outcome_outcome CHECK (
+        outcome IN ('completed', 'failed', 'cancelled')
+    )
+);
+
+CREATE INDEX ix_evidence_ab_arm_outcome_correlation
+    ON evidence_ab_arm_outcome (correlation_id);
+
+CREATE INDEX ix_evidence_ab_arm_outcome_config_recorded
+    ON evidence_ab_arm_outcome (config_version, recorded_at);
+
+CREATE INDEX ix_evidence_ab_arm_outcome_task
+    ON evidence_ab_arm_outcome (task_identity_id);
