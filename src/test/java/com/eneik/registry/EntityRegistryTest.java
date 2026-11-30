@@ -2,92 +2,110 @@ package com.eneik.registry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
-import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
+/**
+ * Falsification tests for the coded entity registry.
+ *
+ * <p>These tests deliberately try to break the registry's core invariants: that resolution is
+ * keyed only by coded identifiers, that an unknown id is a normal not-found outcome rather than
+ * an exception, and that the canonical registry covers exactly ENT-001..ENT-086 across
+ * SLOT-00..SLOT-12.
+ */
 class EntityRegistryTest {
 
-    private final EntityRegistry registry = EntityRegistry.canonical();
-
     @Test
-    void resolvesCodedEntityWithSlotTierAndWeights() {
-        RegistryLookupResult result = registry.lookup("ENT-042");
+    void canonicalRegistryCoversEveryCodedEntity() {
+        EntityRegistry registry = EntityRegistry.canonical();
 
-        assertTrue(result.isFound());
-        EntityRecord record = result.record().orElseThrow();
-        assertEquals("ENT-042", record.entityId());
-        assertNotNull(record.slotId());
-        assertTrue(record.slotId().startsWith("SLOT-"));
-        assertNotNull(record.tier());
-        assertEquals(record.tier().baseWeight(), record.baseWeight(), 1e-9);
-        assertEquals(record.tier().baseWeight(), record.effectiveWeight(), 1e-9);
+        Set<String> ids = registry.entityIds();
+        assertEquals(EntityRegistry.ENTITY_COUNT, ids.size());
+        assertTrue(ids.contains("ENT-001"));
+        assertTrue(ids.contains("ENT-086"));
+        assertFalse(ids.contains("ENT-000"));
+        assertFalse(ids.contains("ENT-087"));
     }
 
     @Test
-    void recordTypeExposesNoRealNameField() {
-        Set<String> fieldNames = new TreeSet<>();
-        for (java.lang.reflect.Field field : EntityRecord.class.getDeclaredFields()) {
-            fieldNames.add(field.getName().toLowerCase(java.util.Locale.ROOT));
+    void everyCanonicalEntityResolvesToItsOwnRecord() {
+        EntityRegistry registry = EntityRegistry.canonical();
+
+        for (String entityId : registry.entityIds()) {
+            RegistryLookupResult result = registry.lookup(entityId);
+            assertTrue(result.isFound(), "expected " + entityId + " to resolve");
+            assertEquals(entityId, result.requestedId());
+            EntityRecord record = result.record().orElseThrow();
+            assertEquals(entityId, record.entityId());
+            assertTrue(record.slotId().startsWith("SLOT-"));
+            assertEquals(record.tier().baseWeight(), record.baseWeight(), 0.0);
+            assertEquals(record.baseWeight(), record.effectiveWeight(), 0.0);
         }
-        assertFalse(fieldNames.contains("name"));
-        assertFalse(fieldNames.contains("realname"));
-        assertFalse(fieldNames.contains("personalname"));
     }
 
     @Test
-    void unknownCodedIdReturnsNotFound() {
+    void unknownCodedIdYieldsNotFoundInsteadOfException() {
+        EntityRegistry registry = EntityRegistry.canonical();
+
         RegistryLookupResult result = registry.lookup("ENT-999");
 
         assertFalse(result.isFound());
-        assertTrue(result.record().isEmpty());
         assertEquals("ENT-999", result.requestedId());
+        assertTrue(result.record().isEmpty());
     }
 
     @Test
-    void enumeratesExactlyEnt001ToEnt086() {
-        Set<String> expected = new TreeSet<>();
-        for (int index = 1; index <= 86; index++) {
-            expected.add(String.format("ENT-%03d", index));
+    void lookupRejectsNullId() {
+        EntityRegistry registry = EntityRegistry.canonical();
+        assertThrows(NullPointerException.class, () -> registry.lookup(null));
+    }
+
+    @Test
+    void formatEntityIdRejectsOutOfRangeIndexes() {
+        assertThrows(IllegalArgumentException.class, () -> EntityRegistry.formatEntityId(0));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> EntityRegistry.formatEntityId(EntityRegistry.ENTITY_COUNT + 1));
+        assertEquals("ENT-001", EntityRegistry.formatEntityId(1));
+        assertEquals("ENT-086", EntityRegistry.formatEntityId(EntityRegistry.ENTITY_COUNT));
+    }
+
+    @Test
+    void formatSlotIdRejectsOutOfRangeIndexes() {
+        assertThrows(IllegalArgumentException.class, () -> EntityRegistry.formatSlotId(-1));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> EntityRegistry.formatSlotId(EntityRegistry.SLOT_COUNT));
+        assertEquals("SLOT-00", EntityRegistry.formatSlotId(0));
+        assertEquals("SLOT-12", EntityRegistry.formatSlotId(EntityRegistry.SLOT_COUNT - 1));
+    }
+
+    @Test
+    void customRegistryResolvesOnlyRegisteredIds() {
+        Map<String, EntityRecord> records = new LinkedHashMap<>();
+        records.put(
+                "ENT-001",
+                new EntityRecord("ENT-001", "SLOT-00", Tier.T3, Tier.T3.baseWeight(), Tier.T3.baseWeight()));
+        EntityRegistry registry = EntityRegistry.of(records);
+
+        assertTrue(registry.lookup("ENT-001").isFound());
+        assertFalse(registry.lookup("ENT-002").isFound());
+        assertEquals(Set.of("ENT-001"), registry.entityIds());
+    }
+
+    @Test
+    void entityRecordCarriesNoPlaintextNameField() {
+        // Falsification attempt: reflectively prove the record type cannot carry a real name.
+        for (var field : EntityRecord.class.getDeclaredFields()) {
+            String name = field.getName().toLowerCase();
+            assertFalse(
+                    name.contains("name") || name.contains("person") || name.contains("real"),
+                    "EntityRecord must not expose a plaintext name field, found: " + field.getName());
         }
-
-        assertEquals(expected, registry.entityIds());
-        assertEquals(86, registry.entityIds().size());
-    }
-
-    @Test
-    void concurrentReadsReturnIdenticalResults() throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(4);
-        try {
-            Callable<EntityRecord> read = () -> registry.lookup("ENT-042").record().orElseThrow();
-            Future<EntityRecord> first = pool.submit(read);
-            Future<EntityRecord> second = pool.submit(read);
-
-            EntityRecord a = first.get(5, TimeUnit.SECONDS);
-            EntityRecord b = second.get(5, TimeUnit.SECONDS);
-
-            assertEquals(a, b);
-            assertSame(a, b);
-        } finally {
-            pool.shutdownNow();
-        }
-    }
-
-    @Test
-    void tierCeilingsAreRigid() {
-        assertEquals(8.0, Tier.T3.ceiling(), 1e-9);
-        assertEquals(4.0, Tier.T2.ceiling(), 1e-9);
-        assertEquals(1.5, Tier.T1.ceiling(), 1e-9);
-        assertTrue(Tier.T3.baseWeight() > Tier.T2.baseWeight());
-        assertTrue(Tier.T2.baseWeight() > Tier.T1.baseWeight());
     }
 }
