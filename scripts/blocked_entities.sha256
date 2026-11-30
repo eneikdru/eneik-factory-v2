@@ -1,0 +1,6 @@
+# Salted SHA-256 digests of blocked entity names.
+# Salt: eneik-entity-leak-guard-v1
+# One 64-character lowercase hex digest per line. Blank lines and '#' comments
+# are ignored. Malformed lines cause the guard to fail closed (exit 2).
+#
+# This file intentionally contains no plaintext entity names.
