@@ -1,0 +1,283 @@
+openapi: 3.0.3
+info:
+  title: Operator Run Status API
+  version: 1.0.0
+  description: |
+    Shared contract for the operator-facing run-status surface.
+
+    This document is the single source of truth that backend (BARCAN-TAG-02)
+    and operator UI (BARCAN-TAG-11) build against in parallel. It is a
+    specification only; it does not prescribe implementation.
+
+    Design constraints honoured by this contract:
+      - A status response carries run id, current stage, last completed stage,
+        attempt counts, and a failure reason when present.
+      - A cheap poll (no transition since the caller's known version) returns
+        the same monotonic `version` with no history payload.
+      - Error conditions are named for unknown run, illegal transition, and
+        unavailable datastore.
+      - No field exposes internal worker implementation details; only
+        operator-visible run, stage, and attempt facts are surfaced.
+  contact:
+    name: Eneik Factory API Contracts
+  license:
+    name: Proprietary
+servers:
+  - url: /
+    description: Same-origin operator surface
+tags:
+  - name: RunStatus
+    description: Read-only operator view of orchestration run status
+paths:
+  /api/runs/{runId}/status:
+    get:
+      tags:
+        - RunStatus
+      operationId: getRunStatus
+      summary: Read the current status of a single orchestration run
+      description: |
+        Returns the operator-visible status of one run. The response is
+        intentionally cheap: it carries a monotonic `version` that the caller
+        can echo back via `If-None-Match`-style polling (see `version` field)
+        instead of receiving full transition history.
+
+        When the caller supplies `knownVersion` equal to the current
+        `version`, the server MUST return `304 Not Modified` with an empty
+        body. This keeps steady-state polling cheap.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          description: Stable identifier of the orchestration run.
+          schema:
+            type: string
+            format: uuid
+        - name: knownVersion
+          in: query
+          required: false
+          description: |
+            The last `version` the caller observed. If it equals the current
+            run version, the server returns `304 Not Modified`.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+      responses:
+        '200':
+          description: Current run status.
+          headers:
+            ETag:
+              description: Opaque validator derived from `version`.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatusResponse'
+              examples:
+                running:
+                  summary: Run in progress, one stage retried once
+                  value:
+                    runId: 3f1c2a9e-8b7d-4c1e-9a2f-0d6b5c4e3a10
+                    version: 42
+                    state: RUNNING
+                    currentStage:
+                      name: BUILD
+                      status: RUNNING
+                      attemptCount: 2
+                      maxAttempts: 3
+                    lastCompletedStage:
+                      name: PLAN
+                      status: SUCCEEDED
+                      attemptCount: 1
+                    failureReason: null
+                    updatedAt: '2026-11-29T22:34:31Z'
+                failed:
+                  summary: Run failed with a failure reason
+                  value:
+                    runId: 3f1c2a9e-8b7d-4c1e-9a2f-0d6b5c4e3a10
+                    version: 57
+                    state: FAILED
+                    currentStage:
+                      name: BUILD
+                      status: FAILED
+                      attemptCount: 3
+                      maxAttempts: 3
+                    lastCompletedStage:
+                      name: PLAN
+                      status: SUCCEEDED
+                      attemptCount: 1
+                    failureReason:
+                      code: STAGE_ATTEMPTS_EXHAUSTED
+                      message: Stage BUILD exhausted its attempt budget.
+                    updatedAt: '2026-11-29T22:41:07Z'
+        '304':
+          description: |
+            No transition since `knownVersion`; the caller's cached view is
+            still current. Body is empty.
+        '404':
+          description: Unknown run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                unknownRun:
+                  value:
+                    code: RUN_NOT_FOUND
+                    message: No run exists with the supplied id.
+        '409':
+          description: |
+            Illegal transition requested against the run's current state.
+            Returned only by mutating operations on this surface; the read
+            endpoint returns this when a caller-supplied precondition
+            conflicts with the run's current state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                illegalTransition:
+                  value:
+                    code: ILLEGAL_TRANSITION
+                    message: Transition is not permitted from the current run state.
+        '503':
+          description: Datastore unavailable; status cannot be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                datastoreUnavailable:
+                  value:
+                    code: DATASTORE_UNAVAILABLE
+                    message: Run status store is temporarily unavailable.
+components:
+  schemas:
+    RunStatusResponse:
+      type: object
+      description: |
+        Operator-visible status of a single run. Contains no internal worker
+        implementation details.
+      required:
+        - runId
+        - version
+        - state
+        - updatedAt
+      additionalProperties: false
+      properties:
+        runId:
+          type: string
+          format: uuid
+          description: Stable identifier of the run.
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Monotonic version of this run's status. Increments on every
+            transition. Callers poll cheaply by echoing the last observed
+            version as `knownVersion`.
+        state:
+          $ref: '#/components/schemas/RunState'
+        currentStage:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/StageStatus'
+          description: |
+            The stage currently executing, or the terminal stage if the run
+            has finished. Null before the first stage starts.
+        lastCompletedStage:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/StageStatus'
+          description: |
+            The most recently completed stage, or null if no stage has
+            completed yet.
+        failureReason:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/FailureReason'
+          description: |
+            Present only when the run has failed.
+        updatedAt:
+          type: string
+          format: date-time
+          description: Timestamp of the last transition reflected in `version`.
+    RunState:
+      type: string
+      description: Lifecycle state of the run.
+      enum:
+        - PENDING
+        - RUNNING
+        - SUCCEEDED
+        - FAILED
+        - CANCELLED
+    StageStatus:
+      type: object
+      description: Operator-visible status of a single stage.
+      required:
+        - name
+        - status
+        - attemptCount
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          description: Stage name as declared by the run plan.
+        status:
+          $ref: '#/components/schemas/StageState'
+        attemptCount:
+          type: integer
+          minimum: 0
+          description: Number of attempts made for this stage so far.
+        maxAttempts:
+          type: integer
+          minimum: 1
+          description: Attempt budget for this stage, when known.
+    StageState:
+      type: string
+      description: Lifecycle state of a single stage.
+      enum:
+        - PENDING
+        - RUNNING
+        - SUCCEEDED
+        - FAILED
+        - SKIPPED
+    FailureReason:
+      type: object
+      description: Structured reason for a run failure.
+      required:
+        - code
+        - message
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          description: |
+            Stable machine-readable failure code. Examples include
+            STAGE_ATTEMPTS_EXHAUSTED, ILLEGAL_TRANSITION, and
+            DATASTORE_UNAVAILABLE.
+        message:
+          type: string
+          description: Human-readable failure message for operators.
+    ErrorResponse:
+      type: object
+      description: Standard error envelope for this surface.
+      required:
+        - code
+        - message
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          description: |
+            Stable machine-readable error code. One of RUN_NOT_FOUND,
+            ILLEGAL_TRANSITION, DATASTORE_UNAVAILABLE.
+          enum:
+            - RUN_NOT_FOUND
+            - ILLEGAL_TRANSITION
+            - DATASTORE_UNAVAILABLE
+        message:
+          type: string
+          description: Human-readable error message.
