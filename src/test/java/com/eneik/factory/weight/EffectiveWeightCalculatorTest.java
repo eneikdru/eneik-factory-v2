@@ -65,6 +65,48 @@ class EffectiveWeightCalculatorTest {
     }
 
     @Test
+    void resolveReportsCapWhenProductExceedsCeiling() {
+        EffectiveWeight resolved = calculator.resolve(Tier.T3, 2.0d);
+        assertEquals(8.0d, resolved.value(), 0.0d);
+        assertEquals(EffectiveWeight.DecidingTerm.CAP, resolved.decidingTerm());
+        assertEquals(Tier.T3, resolved.tier());
+        assertEquals(2.0d, resolved.multiplier(), 0.0d);
+    }
+
+    @Test
+    void resolveReportsProductWhenBelowCeiling() {
+        EffectiveWeight resolved = calculator.resolve(Tier.T2, 1.0d);
+        assertEquals(2.5d, resolved.value(), 0.0d);
+        assertEquals(EffectiveWeight.DecidingTerm.PRODUCT, resolved.decidingTerm());
+    }
+
+    @Test
+    void t1ResolveNeverExceedsHardCeilingAndReportsCap() {
+        EffectiveWeight resolved = calculator.resolve(Tier.T1, 1.0e9d);
+        assertEquals(1.5d, resolved.value(), 0.0d);
+        assertEquals(EffectiveWeight.DecidingTerm.CAP, resolved.decidingTerm());
+    }
+
+    @Test
+    void equalMultipliersKeepStrictTierOrdering() {
+        double multiplier = 1.0d;
+        double t3 = calculator.resolve(Tier.T3, multiplier).value();
+        double t2 = calculator.resolve(Tier.T2, multiplier).value();
+        double t1 = calculator.resolve(Tier.T1, multiplier).value();
+        org.junit.jupiter.api.Assertions.assertTrue(t3 > t2, "T3 must exceed T2");
+        org.junit.jupiter.api.Assertions.assertTrue(t2 > t1, "T2 must exceed T1");
+    }
+
+    @Test
+    void resolveRejectsInvalidMultiplierWithTypedError() {
+        assertThrows(WeightValidationException.class, () -> calculator.resolve(Tier.T3, -1.0d));
+        assertThrows(WeightValidationException.class, () -> calculator.resolve(Tier.T3, Double.NaN));
+        assertThrows(WeightValidationException.class,
+                () -> calculator.resolve(Tier.T3, Double.POSITIVE_INFINITY));
+        assertThrows(WeightValidationException.class, () -> calculator.resolve(Tier.T3, null));
+    }
+
+    @Test
     void repeatedComputationIsBitIdentical() {
         double first = calculator.compute(Tier.T3, 10.0d);
         double second = calculator.compute(Tier.T3, 10.0d);
