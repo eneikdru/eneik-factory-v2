@@ -1,0 +1,4 @@
+{
+  "_comment": "Blocked entity names are stored only as lowercase hex SHA-256 digests. Never add a plaintext name here.",
+  "blocked_hashes": []
+}
