@@ -1,26 +1,40 @@
 package com.eneik.factory.retrieval;
 
+import java.util.Objects;
+
 /**
- * One stored retrieval selection: a slot id, its effective weight, whether it
- * was selected, and (for failed slots) the failure reason.
+ * One persisted retrieval decision: which slot was selected, with which
+ * effective weight, and which tie-break rule resolved the ordering.
+ *
+ * <p>Immutable value object. The component order is the canonical
+ * constructor order used by {@link RetrievalTelemetryRepository}.</p>
  */
 public record RetrievalSelection(
+        String runId,
         String slotId,
         double effectiveWeight,
-        boolean selected,
-        String failureReason) {
+        String tieBreak,
+        boolean degraded,
+        String failedSlotId) {
 
     public RetrievalSelection {
-        if (slotId == null || slotId.isBlank()) {
-            throw new IllegalArgumentException("slotId must not be blank");
+        Objects.requireNonNull(runId, "runId");
+        Objects.requireNonNull(slotId, "slotId");
+        Objects.requireNonNull(tieBreak, "tieBreak");
+        if (Double.isNaN(effectiveWeight) || Double.isInfinite(effectiveWeight)) {
+            throw new IllegalArgumentException("effectiveWeight must be finite: " + effectiveWeight);
         }
     }
 
-    public static RetrievalSelection selected(String slotId, double effectiveWeight) {
-        return new RetrievalSelection(slotId, effectiveWeight, true, null);
+    /** Selection recorded for a healthy slot load. */
+    public static RetrievalSelection selected(
+            String runId, String slotId, double effectiveWeight, String tieBreak) {
+        return new RetrievalSelection(runId, slotId, effectiveWeight, tieBreak, false, null);
     }
 
-    public static RetrievalSelection failed(String slotId, String failureReason) {
-        return new RetrievalSelection(slotId, 0.0d, false, failureReason);
+    /** Selection recorded for a run whose slot load failed; run is degraded, not failed. */
+    public static RetrievalSelection degraded(
+            String runId, String slotId, double effectiveWeight, String tieBreak, String failedSlotId) {
+        return new RetrievalSelection(runId, slotId, effectiveWeight, tieBreak, true, failedSlotId);
     }
 }
