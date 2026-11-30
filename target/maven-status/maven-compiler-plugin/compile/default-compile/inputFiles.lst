@@ -1,0 +1,11 @@
+/workspace/src/main/java/com/eneik/factory/engine/Clock.java
+/workspace/src/main/java/com/eneik/factory/engine/IllegalTransitionException.java
+/workspace/src/main/java/com/eneik/factory/engine/InMemoryRunStore.java
+/workspace/src/main/java/com/eneik/factory/engine/OperatorSurface.java
+/workspace/src/main/java/com/eneik/factory/engine/OrchestrationEngine.java
+/workspace/src/main/java/com/eneik/factory/engine/RunRecord.java
+/workspace/src/main/java/com/eneik/factory/engine/RunState.java
+/workspace/src/main/java/com/eneik/factory/engine/RunStore.java
+/workspace/src/main/java/com/eneik/factory/engine/Stage.java
+/workspace/src/main/java/com/eneik/factory/engine/StageExecutor.java
+/workspace/src/main/java/com/eneik/factory/engine/TransitionTable.java
