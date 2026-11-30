@@ -1,46 +1,32 @@
-# Blind SHA-256 Entity Leak Guard
+# Entity Leak Guard
 
-## Purpose
+`scripts/entity_leak_guard.py` is a blind SHA-256 leak guard. It compares
+SHA-256 hashes of blocked names against every scanned artefact and never holds
+or prints a plaintext blocked name.
 
-Prevent real entity names from leaking into code, prompts, logs, or context.
-The guard is *blind*: it stores only salted SHA-256 digests of blocked names,
-so the guard itself cannot become the leak.
+## Blocklist
 
-## Usage
+The blocklist lives in `docs/factory-2.0/blocked_hashes.json` and contains only
+64-character hex SHA-256 digests. To add a blocked name, hash it locally and add
+the digest; never commit the plaintext name.
 
-```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/entity_leak_guard.py src docs
-```
+## Surfaces
 
-Exit codes:
+A single implementation covers code, prompts, logs and context bundles. The
+default surfaces are `src`, `scripts`, `docs`, `frontend`, `prompts`, `logs`,
+`context`, `contexts` and `.github`. Missing directories are skipped.
 
-| Code | Meaning |
-|------|---------|
-| 0 | Clean scan; prints `scanned N artifact(s), 0 leaks`. |
-| 1 | At least one blocked digest matched; prints `LEAK <path>:<line> digest=<sha256>`. |
-| 2 | Configuration or target error (missing salt, missing target, plaintext blocklist entry). |
+## Output
 
-## Adding a blocked name
-
-Never commit the plaintext. Hash it locally and append the digest:
-
-```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/hash_entity_name.py "Some Name"
-```
-
-Paste the resulting 64-character hex digest into
-`tools/entity_leak_blocklist.json` under `digests`.
-
-## Salt handling
-
-The salt is a secret and is supplied via the `ENTITY_LEAK_GUARD_SALT`
-environment variable (or `--salt`). It is never committed. Without a salt the
-guard fails loudly with exit code 2 rather than silently passing.
+On a match the guard prints one line per match with the file path, line number
+and a 12-character hash prefix, then exits non-zero. On a clean tree it prints
+the number of files scanned and hashes compared, then exits zero.
 
 ## Verification
 
-```bash
-python -m pytest tools/test_entity_leak_guard.py -q
 ```
+python3 scripts/entity_leak_guard.py
+```
+
+Expected on a clean tree: exit code 0 and a line of the form
+`entity_leak_guard: clean; N file(s) scanned, M hash(es) compared`.
