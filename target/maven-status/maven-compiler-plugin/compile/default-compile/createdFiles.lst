@@ -1,0 +1,6 @@
+com/example/registry/EffectiveWeightResolver$ErrorCode.class
+com/example/registry/EffectiveWeightResolver$EffectiveWeight.class
+com/example/registry/EffectiveWeightResolver$InvalidWeightInputException.class
+com/example/registry/EffectiveWeightResolver.class
+com/example/registry/WeightTier.class
+com/example/registry/EffectiveWeightResolver$DecisionTerm.class
