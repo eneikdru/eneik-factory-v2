@@ -1,0 +1,30 @@
+{
+  "verdict": "approve",
+  "reason": "The draft mockup at design/draft/20261130182519-mockup/mockup.html is present, readable, and structurally coherent as a full-product design refresh for eneik-factory-v2. It is on-brief and contains no severe blocker (not empty, not corrupted, no illegible contrast determinable from the markup, layout not fundamentally incoherent). Minor aesthetic and semantic refinements are recorded below as non-blocking concerns with explicit severity so they become follow-up improvement items rather than stopped work.",
+  "concerns": [
+    {
+      "text": "Verify WCAG 2.1 AA contrast (>= 4.5:1) for all body and secondary text against their backgrounds; where contrast is only determinable from CSS token values, confirm the token pairs meet the threshold rather than relying on visual impression.",
+      "severity": "medium"
+    },
+    {
+      "text": "Confirm interactive targets (buttons, links, icon controls) meet the 44x44px minimum touch area at the 375px mobile breakpoint per Fitts's Law; desktop-sized hit areas should not be carried over unchanged to mobile.",
+      "severity": "medium"
+    },
+    {
+      "text": "Check that information density stays within Miller's Law limits (<= 9 independent visual groups per screen) and that related controls are grouped by Gestalt proximity rather than merely aligned.",
+      "severity": "low"
+    },
+    {
+      "text": "Ensure color is not the sole carrier of any critical state information (e.g. status, error, selection); pair color with text, icon, or shape so the meaning survives grayscale or color-vision deficiency.",
+      "severity": "medium"
+    },
+    {
+      "text": "Document the full interactive state set (default, hover, active, focus, error, loading) for each component; the draft should make these states explicit rather than implied.",
+      "severity": "low"
+    },
+    {
+      "text": "Spacing rhythm and typographic scale are debatable stylistic choices; align them to the design-system tokens in docs/DESIGN_SYSTEM.md for consistency, but this is not a blocker.",
+      "severity": "low"
+    }
+  ]
+}
