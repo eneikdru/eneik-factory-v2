@@ -1,43 +1,95 @@
 -- Measurement evidence schema: pool dispatch attempts and Shadow A/B outcomes.
--- Normalized to 3NF: configuration identity, task identity and attempt evidence are separate relations.
+-- Every record carries the configuration version in force at dispatch time so that
+-- scoring and calibration operate on evidence rather than impressions.
 
-CREATE TABLE measurement_configuration_window (
-    id                  BIGSERIAL PRIMARY KEY,
-    configuration_version VARCHAR(64) NOT NULL,
-    opened_at           TIMESTAMPTZ NOT NULL,
-    closed_at           TIMESTAMPTZ NULL,
-    CONSTRAINT uq_measurement_configuration_version UNIQUE (configuration_version),
-    CONSTRAINT ck_measurement_configuration_window_order CHECK (closed_at IS NULL OR closed_at >= opened_at)
+CREATE TABLE IF NOT EXISTS measurement_configuration (
+    configuration_version VARCHAR(64) PRIMARY KEY,
+    description           TEXT,
+    window_started_at     TIMESTAMPTZ NOT NULL,
+    window_closed_at      TIMESTAMPTZ,
+    is_complete           BOOLEAN     NOT NULL DEFAULT FALSE,
+    CONSTRAINT measurement_configuration_window_order
+        CHECK (window_closed_at IS NULL OR window_closed_at >= window_started_at),
+    CONSTRAINT measurement_configuration_complete_requires_close
+        CHECK (is_complete = FALSE OR window_closed_at IS NOT NULL)
 );
 
-CREATE TABLE measurement_task_identity (
-    id                  BIGSERIAL PRIMARY KEY,
-    task_identity       VARCHAR(128) NOT NULL,
-    task_input_ref      VARCHAR(256) NOT NULL,
-    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT uq_measurement_task_identity UNIQUE (task_identity)
+CREATE TABLE IF NOT EXISTS measurement_task_identity (
+    task_identity_id UUID        PRIMARY KEY,
+    task_input_ref   VARCHAR(255) NOT NULL,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE measurement_dispatch_attempt (
-    id                      BIGSERIAL PRIMARY KEY,
-    task_identity_id        BIGINT NOT NULL REFERENCES measurement_task_identity (id),
-    configuration_window_id BIGINT NOT NULL REFERENCES measurement_configuration_window (id),
-    worker_id               VARCHAR(128) NOT NULL,
-    attempt_number          INTEGER NOT NULL,
-    correlation_id          VARCHAR(128) NOT NULL,
-    ab_arm                  VARCHAR(16) NULL,
-    outcome                 VARCHAR(16) NOT NULL DEFAULT 'PENDING',
-    duration_millis         BIGINT NULL,
-    started_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
-    finished_at             TIMESTAMPTZ NULL,
-    CONSTRAINT uq_measurement_dispatch_attempt UNIQUE (task_identity_id, attempt_number),
-    CONSTRAINT ck_measurement_dispatch_attempt_number CHECK (attempt_number >= 1),
-    CONSTRAINT ck_measurement_dispatch_attempt_outcome CHECK (outcome IN ('PENDING', 'SUCCEEDED', 'FAILED', 'CANCELLED')),
-    CONSTRAINT ck_measurement_dispatch_attempt_arm CHECK (ab_arm IS NULL OR ab_arm IN ('A', 'B')),
-    CONSTRAINT ck_measurement_dispatch_attempt_duration CHECK (duration_millis IS NULL OR duration_millis >= 0),
-    CONSTRAINT ck_measurement_dispatch_attempt_finish_order CHECK (finished_at IS NULL OR finished_at >= started_at)
+CREATE TABLE IF NOT EXISTS measurement_dispatch_attempt (
+    attempt_id            UUID         PRIMARY KEY,
+    task_identity_id      UUID         NOT NULL
+        REFERENCES measurement_task_identity (task_identity_id),
+    attempt_ordinal       INTEGER      NOT NULL,
+    worker_id             VARCHAR(128) NOT NULL,
+    duration_millis       BIGINT       NOT NULL,
+    outcome               VARCHAR(32)  NOT NULL,
+    configuration_version VARCHAR(64)  NOT NULL
+        REFERENCES measurement_configuration (configuration_version),
+    dispatched_at         TIMESTAMPTZ  NOT NULL,
+    CONSTRAINT measurement_dispatch_attempt_duration_non_negative
+        CHECK (duration_millis >= 0),
+    CONSTRAINT measurement_dispatch_attempt_ordinal_positive
+        CHECK (attempt_ordinal >= 1),
+    CONSTRAINT measurement_dispatch_attempt_outcome_known
+        CHECK (outcome IN ('COMPLETED', 'FAILED', 'ABANDONED')),
+    CONSTRAINT measurement_dispatch_attempt_ordinal_unique
+        UNIQUE (task_identity_id, attempt_ordinal)
 );
 
-CREATE INDEX ix_measurement_dispatch_attempt_correlation ON measurement_dispatch_attempt (correlation_id);
-CREATE INDEX ix_measurement_dispatch_attempt_task ON measurement_dispatch_attempt (task_identity_id);
-CREATE INDEX ix_measurement_dispatch_attempt_window ON measurement_dispatch_attempt (configuration_window_id);
+CREATE INDEX IF NOT EXISTS idx_measurement_dispatch_attempt_configuration
+    ON measurement_dispatch_attempt (configuration_version, dispatched_at);
+
+CREATE INDEX IF NOT EXISTS idx_measurement_dispatch_attempt_task_identity
+    ON measurement_dispatch_attempt (task_identity_id, attempt_ordinal);
+
+CREATE TABLE IF NOT EXISTS measurement_ab_run (
+    ab_run_id             UUID         PRIMARY KEY,
+    correlation_id        UUID         NOT NULL,
+    arm                   VARCHAR(16)  NOT NULL,
+    task_input_ref        VARCHAR(255) NOT NULL,
+    configuration_version VARCHAR(64)  NOT NULL
+        REFERENCES measurement_configuration (configuration_version),
+    started_at            TIMESTAMPTZ  NOT NULL,
+    CONSTRAINT measurement_ab_run_arm_known
+        CHECK (arm IN ('CONTROL', 'TREATMENT')),
+    CONSTRAINT measurement_ab_run_correlation_arm_unique
+        UNIQUE (correlation_id, arm)
+);
+
+CREATE INDEX IF NOT EXISTS idx_measurement_ab_run_correlation
+    ON measurement_ab_run (correlation_id);
+
+CREATE TABLE IF NOT EXISTS measurement_ab_outcome (
+    ab_run_id       UUID        PRIMARY KEY
+        REFERENCES measurement_ab_run (ab_run_id),
+    outcome         VARCHAR(32) NOT NULL,
+    duration_millis BIGINT      NOT NULL,
+    recorded_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT measurement_ab_outcome_duration_non_negative
+        CHECK (duration_millis >= 0),
+    CONSTRAINT measurement_ab_outcome_known
+        CHECK (outcome IN ('COMPLETED', 'FAILED', 'ABANDONED'))
+);
+
+-- Calibration reads only complete configuration windows. The completeness flag is
+-- written through a guarded conditional update so a concurrent close cannot be
+-- silently overwritten by a stale read-then-save.
+CREATE OR REPLACE VIEW measurement_calibration_evidence AS
+SELECT
+    d.attempt_id,
+    d.task_identity_id,
+    d.attempt_ordinal,
+    d.worker_id,
+    d.duration_millis,
+    d.outcome,
+    d.configuration_version,
+    d.dispatched_at
+FROM measurement_dispatch_attempt d
+JOIN measurement_configuration c
+    ON c.configuration_version = d.configuration_version
+WHERE c.is_complete = TRUE;
