@@ -41,6 +41,17 @@ guard fails loudly with exit code 2 rather than silently passing.
 
 ## Verification
 
+Run the falsification suite (no plaintext blocked name is ever written to
+disk or printed by the tests):
+
+```
+python3 -m unittest scripts.test_entity_leak_guard -v
+```
+
+Expected result: all tests pass, including the injected-token detection
+case (non-zero exit, hash-prefix-only report) and the clean-tree case
+(zero exit with comparison counts).
+
 ```bash
 python -m pytest tools/test_entity_leak_guard.py -q
 ```
