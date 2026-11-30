@@ -16,6 +16,13 @@ Design invariants (BARCAN-TAG-07):
 Usage:
     python3 scripts/entity_leak_guard.py [--root PATH] [--registry PATH]
                                           [--json] [--quiet]
+    python3 scripts/entity_leak_guard.py --self-test
+
+The --self-test mode is the falsification gate: it builds a temporary
+registry containing the digest of a throwaway sentinel, scans a temporary
+file containing that sentinel, and asserts the guard exits non-zero while
+reporting only path, line and hash prefix. It never touches a real blocked
+name and never prints plaintext.
 """
 
 from __future__ import annotations
@@ -348,6 +355,52 @@ def format_report(report: ScanReport) -> str:
     return "\n".join(lines)
 
 
+def run_self_test() -> int:
+    """Falsification gate: prove an injected blocked digest is caught.
+
+    A throwaway sentinel is hashed at runtime and written to a temporary
+    registry; the sentinel itself is written to a temporary scanned file.
+    The guard must then exit non-zero and report only path, line and hash
+    prefix. Nothing here is a real blocked name, and no plaintext is printed.
+    """
+
+    import tempfile
+
+    sentinel = "self-test-sentinel-not-a-real-blocked-name"
+    digest = sha256_hex(sentinel)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        registry_path = os.path.join(tmpdir, "blocked_hashes.json")
+        target_path = os.path.join(tmpdir, "injected.txt")
+
+        with open(registry_path, "w", encoding="utf-8") as handle:
+            json.dump({"blocked_hashes": [digest]}, handle)
+        with open(target_path, "w", encoding="utf-8") as handle:
+            handle.write("harmless line\n")
+            handle.write("prefix %s suffix\n" % sentinel)
+
+        blocked = load_blocked_hashes(registry_path)
+        report = scan(tmpdir, blocked, files=[target_path])
+
+    if not report.leaked:
+        print("self-test: FAIL (injected digest was not detected)", file=sys.stderr)
+        return 1
+
+    for match in report.matches:
+        if match.hash_prefix != digest[:HASH_PREFIX_LEN]:
+            print("self-test: FAIL (unexpected hash prefix)", file=sys.stderr)
+            return 1
+        if sentinel in match.path or sentinel in match.hash_prefix:
+            print("self-test: FAIL (plaintext leaked into report)", file=sys.stderr)
+            return 1
+
+    print(
+        "self-test: PASS (injected digest detected, %d match(es), "
+        "%d hashes compared)" % (len(report.matches), report.hashes_compared)
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Blind SHA-256 leak guard (hash-only, never prints names)."
@@ -373,11 +426,20 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="suppress the report; rely on the exit code only",
     )
+    parser.add_argument(
+        "--self-test",
+        dest="self_test",
+        action="store_true",
+        help="run the falsification self-test and exit",
+    )
     return parser
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.self_test:
+        return run_self_test()
 
     try:
         blocked = load_blocked_hashes(args.registry)
