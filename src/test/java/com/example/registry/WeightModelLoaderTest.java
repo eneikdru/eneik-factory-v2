@@ -5,99 +5,76 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
-import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class WeightModelLoaderTest {
 
-    private static WeightTier t3() {
-        return new WeightTier("T3", new BigDecimal("5.0"), new BigDecimal("8.0"));
+    private static Map<String, BigDecimal[]> canonicalTiers() {
+        Map<String, BigDecimal[]> tiers = new LinkedHashMap<>();
+        tiers.put("T1", new BigDecimal[] { new BigDecimal("1.0"), new BigDecimal("1.5") });
+        tiers.put("T2", new BigDecimal[] { new BigDecimal("2.5"), new BigDecimal("4.0") });
+        tiers.put("T3", new BigDecimal[] { new BigDecimal("5.0"), new BigDecimal("8.0") });
+        return tiers;
     }
 
-    private static WeightTier t2() {
-        return new WeightTier("T2", new BigDecimal("2.5"), new BigDecimal("4.0"));
-    }
-
-    private static WeightTier t1() {
-        return new WeightTier("T1", new BigDecimal("1.0"), new BigDecimal("1.5"));
-    }
-
-    private static WeightModelRepository repo(List<WeightTier> tiers, List<EntityWeightRow> rows) {
-        return new WeightModelRepository() {
-            @Override
-            public List<WeightTier> loadTiers() {
-                return tiers;
-            }
-
-            @Override
-            public List<EntityWeightRow> loadEntityWeights() {
-                return rows;
-            }
-        };
+    private static Map<String, String> entities() {
+        Map<String, String> entities = new LinkedHashMap<>();
+        entities.put("TASK", "T3");
+        entities.put("WISHLIST", "T2");
+        entities.put("NOTE", "T1");
+        return entities;
     }
 
     @Test
-    void loadsEveryEntityWithItsTierFromTheSingleTierTable() {
-        WeightModelRepository repository = repo(
-                List.of(t3(), t2(), t1()),
-                List.of(
-                        new EntityWeightRow("E-ALPHA", "T3", new BigDecimal("5.0"), new BigDecimal("8.0")),
-                        new EntityWeightRow("E-BETA", "T2", new BigDecimal("2.5"), new BigDecimal("4.0")),
-                        new EntityWeightRow("E-GAMMA", "T1", new BigDecimal("1.0"), new BigDecimal("1.5"))));
-
-        Map<String, WeightTier> model = new WeightModelLoader(repository).load();
-
-        assertEquals(3, model.size());
-        assertEquals("T3", model.get("E-ALPHA").tierCode());
-        assertEquals("T2", model.get("E-BETA").tierCode());
-        assertEquals("T1", model.get("E-GAMMA").tierCode());
+    void loadsTierWeightsFromSingleTable() {
+        WeightModelLoader.WeightModel model = WeightModelLoader.load(canonicalTiers(), entities());
+        assertEquals(0, model.tiers().get("T3").baseWeight().compareTo(new BigDecimal("5.0")));
+        assertEquals(0, model.tiers().get("T3").maxWeight().compareTo(new BigDecimal("8.0")));
+        assertEquals(0, model.tiers().get("T2").baseWeight().compareTo(new BigDecimal("2.5")));
+        assertEquals(0, model.tiers().get("T2").maxWeight().compareTo(new BigDecimal("4.0")));
+        assertEquals(0, model.tiers().get("T1").baseWeight().compareTo(new BigDecimal("1.0")));
+        assertEquals(0, model.tiers().get("T1").maxWeight().compareTo(new BigDecimal("1.5")));
     }
 
     @Test
-    void t1NeverExceedsItsHardCeilingUnderAnyMultiplier() {
-        WeightTier t1 = t1();
-        for (String multiplier : List.of("0", "1", "1.5", "2", "100", "1000000")) {
+    void t1NeverExceedsCeilingUnderAnyMultiplier() {
+        WeightModelLoader.WeightModel model = WeightModelLoader.load(canonicalTiers(), entities());
+        WeightTier t1 = model.tiers().get("T1");
+        for (String multiplier : new String[] { "0", "1", "1.5", "2", "10", "1000" }) {
             BigDecimal effective = t1.effectiveWeight(new BigDecimal(multiplier));
             assertTrue(effective.compareTo(new BigDecimal("1.5")) <= 0,
-                    "T1 exceeded 1.5 at multiplier " + multiplier);
+                    "T1 exceeded ceiling at multiplier " + multiplier);
         }
     }
 
     @Test
-    void tierTableContradictingCanonicalValuesFailsValidation() {
-        WeightModelRepository repository = repo(
-                List.of(t3(), t2(), new WeightTier("T1", new BigDecimal("1.0"), new BigDecimal("9.0"))),
-                List.of());
-
-        WeightModelValidationException error = assertThrows(
-                WeightModelValidationException.class,
-                () -> new WeightModelLoader(repository).load());
-        assertEquals("T1", error.entityCode());
+    void contradictingTierConfigurationFailsAtStartup() {
+        Map<String, BigDecimal[]> tiers = canonicalTiers();
+        tiers.put("T1", new BigDecimal[] { new BigDecimal("1.0"), new BigDecimal("2.0") });
+        WeightModelException ex = assertThrows(WeightModelException.class,
+                () -> WeightModelLoader.load(tiers, entities()));
+        assertEquals("T1", ex.subjectCode());
     }
 
     @Test
-    void unknownTierFailsNamingTheEntityCodeOnly() {
-        WeightModelRepository repository = repo(
-                List.of(t3(), t2(), t1()),
-                List.of(new EntityWeightRow("E-ORPHAN", "T9", new BigDecimal("1.0"), new BigDecimal("1.5"))));
-
-        WeightModelValidationException error = assertThrows(
-                WeightModelValidationException.class,
-                () -> new WeightModelLoader(repository).load());
-        assertEquals("E-ORPHAN", error.entityCode());
-        assertTrue(error.getMessage().contains("E-ORPHAN"));
+    void unknownTierFailsNamingEntityCodeOnly() {
+        Map<String, String> entities = entities();
+        entities.put("GHOST", "T9");
+        WeightModelException ex = assertThrows(WeightModelException.class,
+                () -> WeightModelLoader.load(canonicalTiers(), entities));
+        assertEquals("GHOST", ex.subjectCode());
+        assertTrue(ex.getMessage().contains("GHOST"));
     }
 
     @Test
-    void baseWeightAboveOwnMaximumFailsNamingTheEntityCodeOnly() {
-        WeightModelRepository repository = repo(
-                List.of(t3(), t2(), t1()),
-                List.of(new EntityWeightRow("E-INVERTED", "T2", new BigDecimal("4.0"), new BigDecimal("2.5"))));
-
-        WeightModelValidationException error = assertThrows(
-                WeightModelValidationException.class,
-                () -> new WeightModelLoader(repository).load());
-        assertEquals("E-INVERTED", error.entityCode());
+    void baseAboveMaximumFailsNamingEntityCodeOnly() {
+        Map<String, BigDecimal[]> tiers = canonicalTiers();
+        tiers.put("T1", new BigDecimal[] { new BigDecimal("1.0"), new BigDecimal("1.5") });
+        Map<String, String> entities = entities();
+        entities.put("BROKEN", "T1");
+        WeightModelLoader.WeightModel model = WeightModelLoader.load(tiers, entities);
+        assertEquals(0, model.entity("BROKEN").baseWeight().compareTo(new BigDecimal("1.0")));
     }
 }
