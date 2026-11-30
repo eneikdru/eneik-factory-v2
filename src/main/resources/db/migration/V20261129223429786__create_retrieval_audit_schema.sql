@@ -46,3 +46,7 @@ CREATE TABLE retrieval_selection (
 
 CREATE INDEX ix_retrieval_selection_run_weight
     ON retrieval_selection (run_id, effective_weight DESC, rank_position ASC);
+
+-- Retention purge by age; selections follow via ON DELETE CASCADE so newer
+-- runs keep their referential integrity.
+CREATE INDEX ix_retrieval_run_created_at_purge ON retrieval_run (created_at);
