@@ -1,78 +1,118 @@
 package com.example.registry;
 
+import org.junit.jupiter.api.Test;
+
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.List;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-
 class EntityRegistryServiceTest {
 
-    private EntityRegistryService service;
-
-    @BeforeEach
-    void setUp() {
-        service = EntityRegistryService.fromClasspath("registry/entities.json");
+    private static ByteArrayInputStream json(String s) {
+        return new ByteArrayInputStream(s.getBytes(StandardCharsets.UTF_8));
     }
 
     @Test
-    void resolvesKnownCodeToSlotAndCodedMetadata() {
-        EntityRecord record = service.resolveCode("ENT-042");
-        assertEquals("ENT-042", record.code());
-        assertEquals("SLOT-001", record.slot());
-        assertEquals("T2", record.metadata().get("tier"));
-        assertFalse(record.metadata().containsKey("name"));
-        assertFalse(record.metadata().containsKey("realName"));
+    void ingestsValidCatalogueAndBindsCodesToSlots() {
+        EntityRegistryService svc = new EntityRegistryService();
+        svc.ingest(json("[\n"
+                + "  {\"code\":\"ENT-001\",\"slot\":\"SLOT-00\"},\n"
+                + "  {\"code\":\"ENT-002\",\"slot\":\"SLOT-01\"},\n"
+                + "  {\"code\":\"ENT-003\",\"slot\":\"SLOT-00\"}\n"
+                + "]"));
+
+        assertEquals(3, svc.size());
+        assertEquals("SLOT-00", svc.findByCode("ENT-001").getSlot());
+        assertEquals("SLOT-01", svc.findByCode("ENT-002").getSlot());
     }
 
     @Test
-    void unknownCodeYieldsCoded404() {
-        RegistryException ex = assertThrows(RegistryException.class, () -> service.resolveCode("ENT-999"));
-        assertEquals(RegistryError.UNKNOWN_CODE, ex.error());
-        assertEquals(404, ex.error().httpStatus());
-        assertEquals("ERR_UNKNOWN_CODE", ex.getMessage());
+    void slotLookupIsDeterministicAndSortedByCode() {
+        EntityRegistryService svc = new EntityRegistryService();
+        svc.ingest(json("[\n"
+                + "  {\"code\":\"ENT-003\",\"slot\":\"SLOT-00\"},\n"
+                + "  {\"code\":\"ENT-001\",\"slot\":\"SLOT-00\"},\n"
+                + "  {\"code\":\"ENT-002\",\"slot\":\"SLOT-00\"}\n"
+                + "]"));
+
+        List<EntityRecord> members = svc.findBySlot("SLOT-00");
+        assertEquals(3, members.size());
+        assertEquals("ENT-001", members.get(0).getCode());
+        assertEquals("ENT-002", members.get(1).getCode());
+        assertEquals("ENT-003", members.get(2).getCode());
     }
 
     @Test
-    void malformedCodeYieldsCoded400() {
-        RegistryException ex = assertThrows(RegistryException.class, () -> service.resolveCode("not-a-code"));
-        assertEquals(RegistryError.INVALID_CODE, ex.error());
-        assertEquals(400, ex.error().httpStatus());
+    void ingestionIsIdempotent() {
+        String payload = "[\n"
+                + "  {\"code\":\"ENT-001\",\"slot\":\"SLOT-00\"},\n"
+                + "  {\"code\":\"ENT-002\",\"slot\":\"SLOT-01\"}\n"
+                + "]";
+        EntityRegistryService svc = new EntityRegistryService();
+        svc.ingest(json(payload));
+        int firstSize = svc.size();
+        List<EntityRecord> firstSlot = svc.findBySlot("SLOT-00");
+
+        svc.ingest(json(payload));
+
+        assertEquals(firstSize, svc.size());
+        assertEquals(firstSlot, svc.findBySlot("SLOT-00"));
     }
 
     @Test
-    void nullCodeYieldsCoded400() {
-        RegistryException ex = assertThrows(RegistryException.class, () -> service.resolveCode(null));
-        assertEquals(RegistryError.INVALID_CODE, ex.error());
+    void missingCodeFailsWithMachineReadableError() {
+        EntityRegistryService svc = new EntityRegistryService();
+        RegistryException ex = assertThrows(RegistryException.class, () -> svc.ingest(json(
+                "[{\"slot\":\"SLOT-00\"}]")));
+        assertEquals(RegistryError.MISSING_CODE, ex.getError());
+        assertTrue(ex.getMessage().contains("offset 1"));
     }
 
     @Test
-    void slotResolvesAllMemberCodesInStableOrder() {
-        List<String> members = service.resolveSlot("SLOT-001");
-        assertEquals(List.of("ENT-042", "ENT-043"), members);
-        assertEquals(members, service.resolveSlot("SLOT-001"));
+    void duplicateCodeFails() {
+        EntityRegistryService svc = new EntityRegistryService();
+        RegistryException ex = assertThrows(RegistryException.class, () -> svc.ingest(json(
+                "[{\"code\":\"ENT-001\",\"slot\":\"SLOT-00\"},"
+                        + "{\"code\":\"ENT-001\",\"slot\":\"SLOT-01\"}]")));
+        assertEquals(RegistryError.DUPLICATE_CODE, ex.getError());
+        assertTrue(ex.getMessage().contains("ENT-001"));
     }
 
     @Test
-    void unknownSlotYieldsCoded404() {
-        RegistryException ex = assertThrows(RegistryException.class, () -> service.resolveSlot("SLOT-999"));
-        assertEquals(RegistryError.UNKNOWN_SLOT, ex.error());
+    void freeTextInCodedFieldFails() {
+        EntityRegistryService svc = new EntityRegistryService();
+        RegistryException ex = assertThrows(RegistryException.class, () -> svc.ingest(json(
+                "[{\"code\":\"some real name\",\"slot\":\"SLOT-00\"}]")));
+        assertEquals(RegistryError.INVALID_CODE, ex.getError());
+        assertTrue(ex.getMessage().contains("offset 1"));
     }
 
     @Test
-    void malformedSlotYieldsCoded400() {
-        RegistryException ex = assertThrows(RegistryException.class, () -> service.resolveSlot("slot-1"));
-        assertEquals(RegistryError.INVALID_SLOT, ex.error());
+    void invalidSlotFails() {
+        EntityRegistryService svc = new EntityRegistryService();
+        RegistryException ex = assertThrows(RegistryException.class, () -> svc.ingest(json(
+                "[{\"code\":\"ENT-001\",\"slot\":\"not-a-slot\"}]")));
+        assertEquals(RegistryError.INVALID_SLOT, ex.getError());
     }
 
     @Test
-    void errorMessagesCarryNoStackTraceOrFileContent() {
-        RegistryException ex = assertThrows(RegistryException.class, () -> service.resolveCode("ENT-999"));
-        assertTrue(ex.getMessage().startsWith("ERR_"));
-        assertFalse(ex.getMessage().contains("/"));
-        assertFalse(ex.getMessage().contains(".java"));
+    void failedIngestionLeavesRegistryUnchanged() {
+        EntityRegistryService svc = new EntityRegistryService();
+        svc.ingest(json("[{\"code\":\"ENT-001\",\"slot\":\"SLOT-00\"}]"));
+        assertEquals(1, svc.size());
+
+        assertThrows(RegistryException.class, () -> svc.ingest(json(
+                "[{\"code\":\"ENT-002\",\"slot\":\"SLOT-01\"},"
+                        + "{\"code\":\"ENT-002\",\"slot\":\"SLOT-02\"}]")));
+
+        assertEquals(1, svc.size());
+        assertNotNull(svc.findByCode("ENT-001"));
+        assertNull(svc.findByCode("ENT-002"));
     }
 }
