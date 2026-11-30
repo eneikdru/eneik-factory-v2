@@ -1,25 +1,29 @@
 name: CI
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
   push:
-    branches:
-      - main
+    branches: [ "**" ]
+  pull_request:
 
 jobs:
-  backend-verification:
-    name: Backend Verification
+  build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up JDK 21
+      - name: Set up JDK
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '21'
 
-      - name: Run Maven tests
-        run: mvn clean test
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Entity leak guard (blocking gate)
+        run: python3 scripts/audit_pr.py
+
+      - name: Build
+        run: mvn -B -ntp verify
