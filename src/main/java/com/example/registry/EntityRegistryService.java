@@ -1,5 +1,9 @@
 package com.example.registry;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -9,72 +13,96 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * Read-only coded entity registry lookup service.
+ * Read-only registry lookup service.
  *
- * <p>Resolves a rigid entity code (e.g. {@code ENT-042}) to its owning slot and coded metadata,
- * and resolves a slot to its member codes in stable order. No real-name field exists anywhere in
- * this contract: the registry is code-only by construction, so the leak guarantee holds at the
- * backend layer without any filtering step.
+ * <p>Resolves a code to its owning slot and coded metadata, and a slot to its
+ * member codes in stable order. No real-name field is ever exposed: the
+ * registry resource carries only codes and coded metadata.
  */
 public final class EntityRegistryService {
 
-    /** Rigid code format: ENT- followed by exactly three digits. */
-    private static final Pattern CODE_PATTERN = Pattern.compile("^ENT-[0-9]{3}$");
+    private static final Pattern CODE_PATTERN = Pattern.compile("^ENT-[0-9]{3,}$");
+    private static final Pattern SLOT_PATTERN = Pattern.compile("^SLOT-[0-9]{3,}$");
 
     private final Map<String, EntityRecord> byCode;
     private final Map<String, List<String>> codesBySlot;
 
-    public EntityRegistryService(List<EntityRecord> records) {
+    public EntityRegistryService(Map<String, EntityRecord> byCode) {
         Map<String, EntityRecord> codeIndex = new LinkedHashMap<>();
         Map<String, List<String>> slotIndex = new LinkedHashMap<>();
-        for (EntityRecord record : records) {
-            codeIndex.put(record.code(), record);
-            slotIndex.computeIfAbsent(record.slot(), key -> new ArrayList<>()).add(record.code());
+        for (Map.Entry<String, EntityRecord> entry : byCode.entrySet()) {
+            EntityRecord record = entry.getValue();
+            codeIndex.put(entry.getKey(), record);
+            slotIndex.computeIfAbsent(record.slot(), k -> new ArrayList<>()).add(entry.getKey());
         }
-        for (List<String> codes : slotIndex.values()) {
-            Collections.sort(codes);
+        for (List<String> members : slotIndex.values()) {
+            Collections.sort(members);
         }
         this.byCode = Collections.unmodifiableMap(codeIndex);
-        this.codesBySlot = Collections.unmodifiableMap(slotIndex);
+        Map<String, List<String>> frozen = new LinkedHashMap<>();
+        for (Map.Entry<String, List<String>> entry : slotIndex.entrySet()) {
+            frozen.put(entry.getKey(), Collections.unmodifiableList(entry.getValue()));
+        }
+        this.codesBySlot = Collections.unmodifiableMap(frozen);
     }
 
-    /**
-     * Resolves a code to its owning slot and coded metadata.
-     *
-     * @throws RegistryException with a coded identifier when the code is malformed or unknown
-     */
+    /** Loads the registry from a classpath JSON resource. */
+    public static EntityRegistryService fromClasspath(String resourcePath) {
+        ObjectMapper mapper = new ObjectMapper();
+        try (InputStream in = EntityRegistryService.class.getClassLoader().getResourceAsStream(resourcePath)) {
+            if (in == null) {
+                throw new RegistryException(RegistryError.REGISTRY_UNAVAILABLE);
+            }
+            JsonNode root = mapper.readTree(in);
+            JsonNode entities = root.path("entities");
+            if (!entities.isArray()) {
+                throw new RegistryException(RegistryError.REGISTRY_UNAVAILABLE);
+            }
+            Map<String, EntityRecord> index = new LinkedHashMap<>();
+            for (JsonNode node : entities) {
+                String code = node.path("code").asText(null);
+                String slot = node.path("slot").asText(null);
+                if (code == null || slot == null) {
+                    throw new RegistryException(RegistryError.REGISTRY_UNAVAILABLE);
+                }
+                Map<String, String> metadata = new LinkedHashMap<>();
+                JsonNode meta = node.path("metadata");
+                if (meta.isObject()) {
+                    meta.fields().forEachRemaining(e -> metadata.put(e.getKey(), e.getValue().asText()));
+                }
+                index.put(code, new EntityRecord(code, slot, Collections.unmodifiableMap(metadata)));
+            }
+            return new EntityRegistryService(index);
+        } catch (IOException e) {
+            throw new RegistryException(RegistryError.REGISTRY_UNAVAILABLE);
+        }
+    }
+
+    /** Resolves a code to its owning slot and coded metadata. */
     public EntityRecord resolveCode(String code) {
         if (code == null || !CODE_PATTERN.matcher(code).matches()) {
-            throw new RegistryException(RegistryError.MALFORMED_CODE, "REG-400-MALFORMED-CODE");
+            throw new RegistryException(RegistryError.INVALID_CODE);
         }
         EntityRecord record = byCode.get(code);
         if (record == null) {
-            throw new RegistryException(RegistryError.UNKNOWN_CODE, "REG-404-UNKNOWN-CODE");
+            throw new RegistryException(RegistryError.UNKNOWN_CODE);
         }
         return record;
     }
 
-    /**
-     * Resolves a slot to all member codes in stable (lexicographic) order.
-     *
-     * @throws RegistryException with a coded identifier when the slot is malformed or unknown
-     */
+    /** Resolves a slot to all member codes in stable (lexicographic) order. */
     public List<String> resolveSlot(String slot) {
-        if (slot == null || slot.isBlank()) {
-            throw new RegistryException(RegistryError.MALFORMED_SLOT, "REG-400-MALFORMED-SLOT");
+        if (slot == null || !SLOT_PATTERN.matcher(slot).matches()) {
+            throw new RegistryException(RegistryError.INVALID_SLOT);
         }
-        List<String> codes = codesBySlot.get(slot);
-        if (codes == null) {
-            throw new RegistryException(RegistryError.UNKNOWN_SLOT, "REG-404-UNKNOWN-SLOT");
+        List<String> members = codesBySlot.get(slot);
+        if (members == null) {
+            throw new RegistryException(RegistryError.UNKNOWN_SLOT);
         }
-        return codes;
+        return members;
     }
 
-    /** Returns the coded record for a code, if present, without throwing. */
     public Optional<EntityRecord> findCode(String code) {
-        if (code == null || !CODE_PATTERN.matcher(code).matches()) {
-            return Optional.empty();
-        }
         return Optional.ofNullable(byCode.get(code));
     }
 }
