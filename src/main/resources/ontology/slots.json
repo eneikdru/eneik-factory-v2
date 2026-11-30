@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "slots": [
+    { "id": "SLOT-00", "ordinal": 0, "label": "SLOT-00" },
+    { "id": "SLOT-01", "ordinal": 1, "label": "SLOT-01" },
+    { "id": "SLOT-02", "ordinal": 2, "label": "SLOT-02" },
+    { "id": "SLOT-03", "ordinal": 3, "label": "SLOT-03" },
+    { "id": "SLOT-04", "ordinal": 4, "label": "SLOT-04" },
+    { "id": "SLOT-05", "ordinal": 5, "label": "SLOT-05" },
+    { "id": "SLOT-06", "ordinal": 6, "label": "SLOT-06" },
+    { "id": "SLOT-07", "ordinal": 7, "label": "SLOT-07" },
+    { "id": "SLOT-08", "ordinal": 8, "label": "SLOT-08" },
+    { "id": "SLOT-09", "ordinal": 9, "label": "SLOT-09" },
+    { "id": "SLOT-10", "ordinal": 10, "label": "SLOT-10" },
+    { "id": "SLOT-11", "ordinal": 11, "label": "SLOT-11" },
+    { "id": "SLOT-12", "ordinal": 12, "label": "SLOT-12" }
+  ]
+}
