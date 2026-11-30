@@ -1,0 +1,201 @@
+openapi: 3.1.0
+info:
+  title: Effective Weights Read Contract
+  version: 1.0.0
+  description: |
+    Shared read contract for effective weights of coded ontological entities.
+
+    This document is the single source of truth for both the backend
+    implementation and the operator UI. It is a specification only; it
+    contains no implementation.
+
+    Name-blindness invariant: every entity is identified exclusively by a
+    coded identifier (ENT-001..ENT-086) and a slot (SLOT-00..SLOT-12). No
+    field in this contract requires, exposes, or accepts a real entity name.
+
+    Tier model:
+      - T3 (modern):    base weight 5.0, hard ceiling 8.0, decisive priority
+      - T2 (transition): base weight 2.5, hard ceiling 4.0
+      - T1 (classical):  base weight 1.0, hard ceiling 1.5
+
+    Versioning rule: any breaking change to request or response shape MUST be
+    published under a new versioned path (e.g. /api/v2/weights). In-place
+    edits to a released version are prohibited.
+  license:
+    name: Proprietary
+servers:
+  - url: /
+    description: Same-origin deployment
+paths:
+  /api/v1/weights:
+    get:
+      operationId: listEffectiveWeights
+      summary: List effective weights for a tier
+      description: |
+        Returns the effective weight read model for every coded entity in the
+        requested tier. The effective weight is the tier base weight scaled by
+        the caller-supplied multiplier and clamped to the tier ceiling.
+
+        Ordering: results are returned in ascending order of `entity_id`
+        (lexicographic on the coded identifier). Ordering is part of the
+        contract; consumers may rely on it.
+      parameters:
+        - name: tier
+          in: query
+          required: true
+          description: Tier whose weights are requested.
+          schema:
+            type: string
+            enum: [T1, T2, T3]
+          example: T3
+        - name: multiplier
+          in: query
+          required: false
+          description: |
+            Scaling factor applied to the tier base weight before clamping to
+            the tier ceiling. Must be a finite number strictly greater than 0
+            and less than or equal to 10. Defaults to 1.0 when omitted.
+          schema:
+            type: number
+            format: double
+            exclusiveMinimum: 0
+            maximum: 10
+            default: 1.0
+          example: 1.25
+      responses:
+        '200':
+          description: Weights for the requested tier.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WeightList'
+              examples:
+                tier3:
+                  summary: Tier T3 at the default multiplier
+                  value:
+                    tier: T3
+                    multiplier: 1.0
+                    items:
+                      - entity_id: ENT-001
+                        slot: SLOT-00
+                        tier: T3
+                        base_weight: 5.0
+                        max_weight: 8.0
+                        effective_weight: 5.0
+                      - entity_id: ENT-002
+                        slot: SLOT-01
+                        tier: T3
+                        base_weight: 5.0
+                        max_weight: 8.0
+                        effective_weight: 5.0
+        '400':
+          description: |
+            Invalid request. Returned for an unknown tier value or an invalid
+            multiplier (non-numeric, non-finite, less than or equal to 0, or
+            greater than 10). The `code` field discriminates the two cases.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                unknownTier:
+                  summary: Unknown tier
+                  value:
+                    code: UNKNOWN_TIER
+                    message: "Unknown tier 'T4'. Allowed values are T1, T2, T3."
+                    field: tier
+                invalidMultiplier:
+                  summary: Invalid multiplier
+                  value:
+                    code: INVALID_MULTIPLIER
+                    message: "Multiplier must be a finite number in (0, 10]."
+                    field: multiplier
+        '503':
+          description: |
+            The weight datastore is unavailable. The caller may retry with
+            backoff; the response carries no partial weight data.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                datastoreUnavailable:
+                  summary: Datastore unavailable
+                  value:
+                    code: DATASTORE_UNAVAILABLE
+                    message: "Weight datastore is temporarily unavailable."
+                    field: null
+components:
+  schemas:
+    WeightList:
+      type: object
+      description: Envelope for a tier's effective weight read model.
+      required: [tier, multiplier, items]
+      additionalProperties: false
+      properties:
+        tier:
+          type: string
+          enum: [T1, T2, T3]
+          description: The tier that was requested.
+        multiplier:
+          type: number
+          format: double
+          description: The multiplier that was applied (echoes the default when omitted).
+        items:
+          type: array
+          description: One entry per coded entity in the tier, ordered by entity_id ascending.
+          items:
+            $ref: '#/components/schemas/WeightEntry'
+    WeightEntry:
+      type: object
+      description: |
+        Effective weight of a single coded entity. Contains no real entity
+        name and no free-text label.
+      required: [entity_id, slot, tier, base_weight, max_weight, effective_weight]
+      additionalProperties: false
+      properties:
+        entity_id:
+          type: string
+          pattern: '^ENT-[0-9]{3}$'
+          description: Coded entity identifier, ENT-001 through ENT-086.
+          example: ENT-042
+        slot:
+          type: string
+          pattern: '^SLOT-(0[0-9]|1[0-2])$'
+          description: Ontological slot, SLOT-00 through SLOT-12.
+          example: SLOT-07
+        tier:
+          type: string
+          enum: [T1, T2, T3]
+          description: Tier the entity belongs to.
+        base_weight:
+          type: number
+          format: double
+          description: Tier base weight (T3 5.0, T2 2.5, T1 1.0).
+        max_weight:
+          type: number
+          format: double
+          description: Tier hard ceiling (T3 8.0, T2 4.0, T1 1.5).
+        effective_weight:
+          type: number
+          format: double
+          description: |
+            base_weight scaled by the request multiplier and clamped to
+            max_weight. Always satisfies base_weight <= effective_weight
+            <= max_weight.
+    Error:
+      type: object
+      description: Error envelope. Never carries partial weight data.
+      required: [code, message]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          enum: [UNKNOWN_TIER, INVALID_MULTIPLIER, DATASTORE_UNAVAILABLE]
+          description: Stable machine-readable error discriminator.
+        message:
+          type: string
+          description: Human-readable explanation. Contains no real entity names.
+        field:
+          type: [string, 'null']
+          description: Request field that caused the error, or null when not field-specific.
