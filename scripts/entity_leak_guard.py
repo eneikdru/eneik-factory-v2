@@ -15,7 +15,18 @@ Design invariants (BARCAN-TAG-07):
 
 Usage:
     python3 scripts/entity_leak_guard.py [--root PATH] [--registry PATH]
-                                          [--json] [--quiet]
+                                          [--salt SALT | --salt-env VAR]
+                                          [--json] [--quiet] [--self-test]
+
+Salt handling (BARCAN-TAG-07):
+  * When a salt is supplied (via --salt or the ENTITY_LEAK_GUARD_SALT
+    environment variable), every candidate token is hashed as
+    sha256(salt + "\x00" + token). The salt is a secret and is never
+    committed; it is only ever read from the environment or the CLI.
+  * When no salt is supplied the guard hashes tokens unsalted. This keeps
+    the guard usable in environments that cannot inject a secret, but the
+    salted mode is the recommended configuration.
+  * The salt is never printed, logged or included in any report.
 """
 
 from __future__ import annotations
@@ -84,6 +95,13 @@ BINARY_EXTENSIONS: Set[str] = {
 MAX_FILE_BYTES = 8 * 1024 * 1024  # 8 MiB per file; larger files are skipped.
 HASH_PREFIX_LEN = 12
 
+# Environment variable that may carry the shared salt. Never committed.
+SALT_ENV_VAR = "ENTITY_LEAK_GUARD_SALT"
+
+# Separator between salt and token so that salt="ab", token="c" cannot
+# collide with salt="a", token="bc".
+SALT_SEPARATOR = "\x00"
+
 # A token is a maximal run of characters that could plausibly form a name.
 # We hash every candidate token and every adjacent token pair so that names
 # containing separators (spaces, dots, dashes) are still matched without the
@@ -144,10 +162,19 @@ class RegistryError(RuntimeError):
 # ---------------------------------------------------------------------------
 
 
-def sha256_hex(value: str) -> str:
-    """Return the lowercase hex SHA-256 digest of a UTF-8 string."""
+def sha256_hex(value: str, salt: Optional[str] = None) -> str:
+    """Return the lowercase hex SHA-256 digest of a UTF-8 string.
 
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+    When ``salt`` is provided the digest is computed over
+    ``salt + SALT_SEPARATOR + value`` so that the same token hashes
+    differently under different salts. The salt is never returned or logged.
+    """
+
+    if salt:
+        payload = (salt + SALT_SEPARATOR + value).encode("utf-8")
+    else:
+        payload = value.encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
 
 
 def normalise_hash(value: str) -> str:
@@ -274,11 +301,12 @@ def scan_line(
     path: str,
     line_number: int,
     report: ScanReport,
+    salt: Optional[str] = None,
 ) -> None:
     """Hash every candidate on ``line`` and record any registry hit."""
 
     for candidate in iter_candidate_tokens(line):
-        digest = sha256_hex(candidate)
+        digest = sha256_hex(candidate, salt=salt)
         report.hashes_compared += 1
         if digest in blocked:
             report.matches.append(
@@ -290,7 +318,12 @@ def scan_line(
             )
 
 
-def scan_file(path: str, blocked: Set[str], report: ScanReport) -> None:
+def scan_file(
+    path: str,
+    blocked: Set[str],
+    report: ScanReport,
+    salt: Optional[str] = None,
+) -> None:
     """Scan a single file, recording matches into ``report``."""
 
     try:
@@ -304,7 +337,7 @@ def scan_file(path: str, blocked: Set[str], report: ScanReport) -> None:
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
             report.files_scanned += 1
             for line_number, line in enumerate(handle, start=1):
-                scan_line(line, blocked, path, line_number, report)
+                scan_line(line, blocked, path, line_number, report, salt=salt)
     except OSError:
         return
 
@@ -318,13 +351,14 @@ def scan(
     root: str,
     blocked: Set[str],
     files: Optional[Iterable[str]] = None,
+    salt: Optional[str] = None,
 ) -> ScanReport:
     """Scan ``root`` (or an explicit ``files`` list) against ``blocked``."""
 
     report = ScanReport(registry_size=len(blocked))
     targets: Iterable[str] = files if files is not None else iter_scannable_files(root)
     for path in targets:
-        scan_file(path, blocked, report)
+        scan_file(path, blocked, report, salt=salt)
     return report
 
 
@@ -363,6 +397,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="path to the blocked-hash registry JSON",
     )
     parser.add_argument(
+        "--salt",
+        default=None,
+        help=(
+            "shared salt for hashing candidates; prefer the %s environment "
+            "variable so the salt never appears in process listings"
+            % SALT_ENV_VAR
+        ),
+    )
+    parser.add_argument(
         "--json",
         dest="as_json",
         action="store_true",
@@ -373,11 +416,83 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="suppress the report; rely on the exit code only",
     )
+    parser.add_argument(
+        "--self-test",
+        dest="self_test",
+        action="store_true",
+        help=(
+            "run an in-memory falsification test: inject a synthetic blocked "
+            "hash and assert the guard reports it and exits non-zero"
+        ),
+    )
     return parser
+
+
+def resolve_salt(cli_salt: Optional[str]) -> Optional[str]:
+    """Resolve the salt from the CLI or the environment, never printing it."""
+
+    if cli_salt:
+        return cli_salt
+    env_salt = os.environ.get(SALT_ENV_VAR)
+    if env_salt:
+        return env_salt
+    return None
+
+
+def run_self_test(salt: Optional[str]) -> int:
+    """Falsification test: prove the guard catches an injected blocked hash.
+
+    Builds a synthetic token in memory, hashes it with the active salt, and
+    scans a synthetic line containing that token. The guard must report a
+    match and the caller must exit non-zero. Nothing is written to disk and
+    no plaintext is printed.
+    """
+
+    synthetic_token = "self-test-blocked-token-7f3a9c"
+    digest = sha256_hex(synthetic_token, salt=salt)
+    blocked = {digest}
+
+    report = ScanReport(registry_size=len(blocked))
+    scan_line(
+        "prefix %s suffix" % synthetic_token,
+        blocked,
+        "<self-test>",
+        1,
+        report,
+        salt=salt,
+    )
+
+    if not report.leaked:
+        print(
+            "entity_leak_guard: SELF-TEST FAILED - injected blocked hash was "
+            "not detected",
+            file=sys.stderr,
+        )
+        return 1
+
+    match = report.matches[0]
+    if match.hash_prefix != digest[:HASH_PREFIX_LEN]:
+        print(
+            "entity_leak_guard: SELF-TEST FAILED - reported hash prefix does "
+            "not match the injected digest",
+            file=sys.stderr,
+        )
+        return 1
+
+    print(
+        "entity_leak_guard: SELF-TEST PASSED - injected blocked hash detected "
+        "at %s:%d hash_prefix=%s"
+        % (match.path, match.line, match.hash_prefix)
+    )
+    return 0
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
+    salt = resolve_salt(args.salt)
+
+    if args.self_test:
+        return run_self_test(salt)
 
     try:
         blocked = load_blocked_hashes(args.registry)
@@ -385,7 +500,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("entity_leak_guard: %s" % exc, file=sys.stderr)
         return 2
 
-    report = scan(args.root, blocked)
+    report = scan(args.root, blocked, salt=salt)
 
     if not args.quiet:
         if args.as_json:
