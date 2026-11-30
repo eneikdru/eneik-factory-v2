@@ -1,46 +1,71 @@
-# Blind SHA-256 Entity Leak Guard
+# Entity Leak Guard
 
-## Purpose
+`scripts/entity_leak_guard.py` is the blind SHA-256 leak guard for the
+weighted entity registry. It detects a blocked entity name in any scanned
+artefact **without the guard itself ever holding or printing a real name**.
 
-Prevent real entity names from leaking into code, prompts, logs, or context.
-The guard is *blind*: it stores only salted SHA-256 digests of blocked names,
-so the guard itself cannot become the leak.
+## Why blind
 
-## Usage
+A leak guard that prints the name it found is a second leak. The guard
+therefore reads only pre-computed SHA-256 digests from
+`docs/factory-2.0/blocked_hashes.json`, hashes candidate tokens from the
+scanned artefacts, and reports a match as:
 
-```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/entity_leak_guard.py src docs
+```
+LEAK <path>:<line> surface=<surface> hash_prefix=<first 12 hex chars>
 ```
 
-Exit codes:
+That is the complete match record: file path, line number and hash prefix.
+No plaintext blocked name appears in the guard's source, its stdout, its
+stderr or any log line it writes.
+
+## Surfaces
+
+One scan implementation covers every surface. The default surface list is:
+
+| Surface | Path |
+| --- | --- |
+| code | `src` |
+| scripts | `scripts` |
+| prompts | `prompts` |
+| logs | `logs` |
+| context-bundles | `context` |
+| docs | `docs` |
+
+Surfaces that do not exist in a given checkout are skipped, so the same
+invocation works on a partial tree. `--surface NAME=PATH` (repeatable)
+overrides the list; there is no per-surface code path to keep in sync.
+
+## Exit codes
 
 | Code | Meaning |
-|------|---------|
-| 0 | Clean scan; prints `scanned N artifact(s), 0 leaks`. |
-| 1 | At least one blocked digest matched; prints `LEAK <path>:<line> digest=<sha256>`. |
-| 2 | Configuration or target error (missing salt, missing target, plaintext blocklist entry). |
+| --- | --- |
+| `0` | clean tree; report states files scanned and hashes compared |
+| `1` | at least one blocked hash found; gate must block |
+| `2` | guard could not run (missing/empty/invalid hash list, unreadable target) |
 
-## Adding a blocked name
-
-Never commit the plaintext. Hash it locally and append the digest:
-
-```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/hash_entity_name.py "Some Name"
-```
-
-Paste the resulting 64-character hex digest into
-`tools/entity_leak_blocklist.json` under `digests`.
-
-## Salt handling
-
-The salt is a secret and is supplied via the `ENTITY_LEAK_GUARD_SALT`
-environment variable (or `--salt`). It is never committed. Without a salt the
-guard fails loudly with exit code 2 rather than silently passing.
+Exit code `2` is deliberately distinct from `1`: a guard that cannot load its
+hash list must never be mistaken for a clean tree. An empty hash list is a
+configuration error for the same reason.
 
 ## Verification
 
 ```bash
-python -m pytest tools/test_entity_leak_guard.py -q
+python3 scripts/entity_leak_guard.py --root .
 ```
+
+Expected on a clean tree:
+
+```
+entity_leak_guard: clean (N files scanned, M hashes compared)
+```
+
+To prove the guard blocks, inject a token whose SHA-256 is in the blocked
+list into a scratch file under a scanned surface and re-run; the guard exits
+`1` and prints only the path, line and hash prefix.
+
+## Integration
+
+The guard is wired as a hard blocking gate into `scripts/audit_pr.py` and the
+local verification runner. Both consume the exit code; neither parses the
+report text.
