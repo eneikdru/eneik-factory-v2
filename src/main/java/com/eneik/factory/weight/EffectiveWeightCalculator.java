@@ -1,50 +1,72 @@
 package com.eneik.factory.weight;
 
+import java.util.Objects;
+
 /**
- * The single canonical calculator for effective weight.
+ * Single resolver for effective entity weight.
  *
- * <p>Contract:
- * <ul>
- *   <li>effective = min(tier.baseWeight * multiplier, tier.ceiling)</li>
- *   <li>a tier can never exceed its ceiling through any code path</li>
- *   <li>a negative or missing multiplier raises a typed validation error</li>
- *   <li>the same inputs always produce a bit-identical result</li>
- * </ul>
+ * <p>effective_weight = min(max_weight, base_weight * runtime_multiplier)
  *
- * <p>This class is stateless and therefore safe to share.
+ * <p>The tier table enforces T3 (base=5.0, max=8.0) &gt; T2 (base=2.5, max=4.0) &gt; T1
+ * (base=1.0, hard ceiling max=1.5). The cap is applied last so that no runtime multiplier can
+ * lift a T1 entity above 1.5.
  */
 public final class EffectiveWeightCalculator {
 
+    /** Which term decided the final effective weight. */
+    public enum DecidedBy {
+        PRODUCT,
+        CAP
+    }
+
+    /** Result of a resolution: the number plus the term that decided it. */
+    public record Resolution(double effectiveWeight, DecidedBy decidedBy) {}
+
+    private final TierTable tierTable;
+
+    public EffectiveWeightCalculator(TierTable tierTable) {
+        this.tierTable = Objects.requireNonNull(tierTable, "tierTable");
+    }
+
     /**
-     * Computes the effective weight for a tier and a multiplier.
+     * Resolve the effective weight for the given tier and runtime multiplier.
      *
-     * @param tier       the tier whose base weight and ceiling apply; must not be null
-     * @param multiplier the positive multiplier; must not be null and must be &gt;= 0
-     * @return the clamped effective weight, never above {@code tier.ceiling()}
-     * @throws WeightValidationException if the tier is null, the multiplier is null,
-     *                                   or the multiplier is negative
+     * @throws WeightValidationException if the multiplier is non-numeric, negative, NaN or infinite
      */
-    public double compute(Tier tier, Double multiplier) {
-        if (tier == null) {
-            throw new WeightValidationException("tier", "tier must not be null");
-        }
-        if (multiplier == null) {
-            throw new WeightValidationException("multiplier", "multiplier must not be null");
-        }
-        if (multiplier.isNaN() || multiplier.isInfinite()) {
-            throw new WeightValidationException("multiplier", "multiplier must be a finite number");
-        }
-        if (multiplier < 0.0d) {
-            throw new WeightValidationException("multiplier", "multiplier must not be negative");
-        }
+    public Resolution resolve(Tier tier, double runtimeMultiplier) {
+        Objects.requireNonNull(tier, "tier");
+        validateMultiplier(runtimeMultiplier);
 
-        double raw = tier.baseWeight() * multiplier;
-        double ceiling = tier.ceiling();
+        double base = tierTable.baseWeight(tier);
+        double max = tierTable.maxWeight(tier);
+        double product = base * runtimeMultiplier;
 
-        // A single clamp point: no caller can bypass the ceiling.
-        if (raw > ceiling) {
-            return ceiling;
+        if (product >= max) {
+            return new Resolution(max, DecidedBy.CAP);
         }
-        return raw;
+        return new Resolution(product, DecidedBy.PRODUCT);
+    }
+
+    /** Convenience overload returning only the numeric effective weight. */
+    public double effectiveWeight(Tier tier, double runtimeMultiplier) {
+        return resolve(tier, runtimeMultiplier).effectiveWeight();
+    }
+
+    private static void validateMultiplier(double runtimeMultiplier) {
+        if (Double.isNaN(runtimeMultiplier)) {
+            throw new WeightValidationException(
+                    WeightValidationException.Code.MULTIPLIER_NOT_A_NUMBER,
+                    "runtime_multiplier is NaN");
+        }
+        if (Double.isInfinite(runtimeMultiplier)) {
+            throw new WeightValidationException(
+                    WeightValidationException.Code.MULTIPLIER_NOT_FINITE,
+                    "runtime_multiplier is infinite: " + runtimeMultiplier);
+        }
+        if (runtimeMultiplier < 0.0d) {
+            throw new WeightValidationException(
+                    WeightValidationException.Code.MULTIPLIER_NEGATIVE,
+                    "runtime_multiplier is negative: " + runtimeMultiplier);
+        }
     }
 }

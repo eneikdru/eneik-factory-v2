@@ -1,23 +1,27 @@
 package com.eneik.factory.weight;
 
 /**
- * Typed validation error raised when effective-weight input is not usable.
+ * Deterministic coded error raised when the effective-weight resolver rejects its input.
  *
- * <p>This is deliberately a checked-style, explicit signal: invalid input is
- * never silently clamped and never persisted.
+ * <p>The code is part of the API contract: callers branch on {@link Code}, never on the message.
  */
 public class WeightValidationException extends RuntimeException {
 
-    private static final long serialVersionUID = 1L;
-
-    private final String field;
-
-    public WeightValidationException(String field, String message) {
-        super(message);
-        this.field = field;
+    /** Stable, machine-readable rejection reasons. */
+    public enum Code {
+        MULTIPLIER_NOT_A_NUMBER,
+        MULTIPLIER_NOT_FINITE,
+        MULTIPLIER_NEGATIVE
     }
 
-    public String field() {
-        return field;
+    private final Code code;
+
+    public WeightValidationException(Code code, String message) {
+        super(message);
+        this.code = code;
+    }
+
+    public Code code() {
+        return code;
     }
 }
