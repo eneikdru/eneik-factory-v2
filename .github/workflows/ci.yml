@@ -1,25 +1,77 @@
 name: CI
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
   push:
-    branches:
-      - main
+    branches: [ "**" ]
+  pull_request:
+    branches: [ "**" ]
 
 jobs:
-  backend-verification:
-    name: Backend Verification
+  build:
+    name: Build and Verify
     runs-on: ubuntu-latest
+    env:
+      # Anonymisation enforcement switch. Set to "false" only for a documented,
+      # temporary investigation; the pipeline will warn loudly that the leak
+      # guard is unenforced.
+      LEAK_GUARD_ENABLED: "true"
     steps:
-      - name: Checkout code
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '21'
+          distribution: temurin
+          java-version: "17"
+          cache: maven
 
-      - name: Run Maven tests
-        run: mvn clean test
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Entity leak guard (blocking gate)
+        id: leak_guard
+        run: |
+          if [ "${LEAK_GUARD_ENABLED}" != "true" ]; then
+            echo "::warning title=Anonymisation unenforced::LEAK_GUARD_ENABLED is not 'true'. The entity leak guard is DISABLED and anonymisation is UNENFORCED for this run."
+            echo "leak_guard_status=disabled" >> "$GITHUB_OUTPUT"
+            echo "leak_guard_scanned=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          set +e
+          python scripts/entity_leak_guard.py --scan . --blocked-hashes docs/factory-2.0/blocked_hashes.json --report leak-guard-report.json
+          guard_exit=$?
+          set -e
+          scanned=$(python - <<'PY'
+import json, os
+path = "leak-guard-report.json"
+if os.path.exists(path):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        print(data.get("scanned_artifacts", data.get("scanned", 0)))
+    except Exception:
+        print(0)
+else:
+    print(0)
+PY
+)
+          echo "leak_guard_status=$([ "$guard_exit" -eq 0 ] && echo passed || echo failed)" >> "$GITHUB_OUTPUT"
+          echo "leak_guard_scanned=${scanned}" >> "$GITHUB_OUTPUT"
+          echo "Entity leak guard scanned ${scanned} artifact(s); exit code ${guard_exit}."
+          if [ "$guard_exit" -ne 0 ]; then
+            echo "::error title=Entity leak guard failed::Blocked token detected. No pull request may be created from this branch."
+            exit "$guard_exit"
+          fi
+
+      - name: Record leak guard result in run log
+        if: always()
+        run: |
+          echo "=== Entity Leak Guard Summary ==="
+          echo "status:  ${{ steps.leak_guard.outputs.leak_guard_status }}"
+          echo "scanned: ${{ steps.leak_guard.outputs.leak_guard_scanned }} artifact(s)"
+
+      - name: Build and test
+        run: mvn -B --no-transfer-progress verify
