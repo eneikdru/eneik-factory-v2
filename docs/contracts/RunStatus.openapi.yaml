@@ -1,0 +1,239 @@
+openapi: 3.0.3
+info:
+  title: Run Status Operator Contract
+  version: 1.0.0
+  description: |
+    Shared, machine-readable contract for the operator-facing run-status surface.
+    This document is a specification only. It defines the endpoints, request and
+    response shapes, and error cases that backend and operator UI implementations
+    build against independently.
+
+    Design constraints:
+    - A status poll that observes no transition returns a cheap payload carrying a
+      monotonic `version` rather than full history.
+    - No field references internal worker implementation details; only stable,
+      operator-meaningful concepts are exposed.
+servers:
+  - url: /api
+    description: Application API root
+paths:
+  /runs/{runId}/status:
+    get:
+      operationId: getRunStatus
+      summary: Get the current status of a run
+      description: |
+        Returns the current status snapshot for a run. When the caller supplies
+        `If-None-Match` with a previously observed `version`, and no transition has
+        occurred since, the server responds with 304 Not Modified and no body,
+        keeping polling cheap.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          description: Stable identifier of the run.
+          schema:
+            type: string
+            format: uuid
+        - name: If-None-Match
+          in: header
+          required: false
+          description: |
+            Previously observed monotonic version, expressed as an entity tag
+            (e.g. `"42"`). Used to short-circuit unchanged polls.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Current run status snapshot.
+          headers:
+            ETag:
+              description: Monotonic version of this snapshot, quoted.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatus'
+        '304':
+          description: No transition has occurred since the supplied version.
+          headers:
+            ETag:
+              description: Monotonic version of the unchanged snapshot, quoted.
+              schema:
+                type: string
+        '404':
+          description: Unknown run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Illegal transition requested against the run's current state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Datastore unavailable; status cannot be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /runs/{runId}/status/transitions:
+    post:
+      operationId: requestRunTransition
+      summary: Request a transition of a run to a new stage
+      description: |
+        Requests that a run advance to a target stage. The transition is applied
+        only if it is legal from the run's current stage; otherwise the request is
+        rejected with 409 and the run is left unchanged. On success the updated
+        status snapshot is returned.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          description: Stable identifier of the run.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransitionRequest'
+      responses:
+        '200':
+          description: Transition accepted; updated status snapshot.
+          headers:
+            ETag:
+              description: Monotonic version of the updated snapshot, quoted.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatus'
+        '400':
+          description: Malformed transition request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Unknown run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Illegal transition from the run's current stage.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Datastore unavailable; transition cannot be applied.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  schemas:
+    RunStatus:
+      type: object
+      description: |
+        Operator-facing snapshot of a run's progress. Contains only stable,
+        operator-meaningful fields; no internal worker implementation details.
+      required:
+        - runId
+        - version
+        - currentStage
+        - attemptCounts
+      properties:
+        runId:
+          type: string
+          format: uuid
+          description: Stable identifier of the run.
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Monotonic version of this snapshot. Increases by at least one on every
+            observed transition; unchanged between transitions. Consumers use this
+            to detect change cheaply.
+        currentStage:
+          type: string
+          description: The stage the run is currently in.
+          enum:
+            - PENDING
+            - RUNNING
+            - SUCCEEDED
+            - FAILED
+            - CANCELLED
+        lastCompletedStage:
+          type: string
+          nullable: true
+          description: |
+            The most recently completed stage, or null if no stage has completed.
+          enum:
+            - PENDING
+            - RUNNING
+            - SUCCEEDED
+            - FAILED
+            - CANCELLED
+        attemptCounts:
+          type: object
+          description: |
+            Attempt counts keyed by stage name. A stage absent from the map has not
+            been attempted.
+          additionalProperties:
+            type: integer
+            format: int32
+            minimum: 0
+        failureReason:
+          type: string
+          nullable: true
+          description: |
+            Human-readable failure reason, present only when the run has failed.
+            Absent or null otherwise.
+    TransitionRequest:
+      type: object
+      required:
+        - targetStage
+        - expectedVersion
+      properties:
+        targetStage:
+          type: string
+          description: The stage the caller requests the run to move to.
+          enum:
+            - PENDING
+            - RUNNING
+            - SUCCEEDED
+            - FAILED
+            - CANCELLED
+        expectedVersion:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            The version the caller last observed. The transition is applied only if
+            the run's current version matches, guarding against concurrent changes.
+    Error:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable error code.
+          enum:
+            - UNKNOWN_RUN
+            - ILLEGAL_TRANSITION
+            - DATASTORE_UNAVAILABLE
+            - INVALID_REQUEST
+        message:
+          type: string
+          description: Human-readable description of the error.
