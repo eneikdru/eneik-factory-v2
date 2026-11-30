@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "description": "Weighted entity ontology. effective_weight = min(max_weight, base_weight * runtime_multiplier). Tier order invariant: T3 >> T2 >> T1.",
+  "tiers": {
+    "T1": {
+      "base_weight": 1.0,
+      "max_weight": 1.5,
+      "hard_ceiling": true
+    },
+    "T2": {
+      "base_weight": 2.5,
+      "max_weight": 4.0,
+      "hard_ceiling": false
+    },
+    "T3": {
+      "base_weight": 5.0,
+      "max_weight": 8.0,
+      "hard_ceiling": false
+    }
+  },
+  "entities": [
+    { "id": "entity.t1.alpha", "tier": "T1" },
+    { "id": "entity.t1.beta", "tier": "T1" },
+    { "id": "entity.t2.alpha", "tier": "T2" },
+    { "id": "entity.t2.beta", "tier": "T2" },
+    { "id": "entity.t3.alpha", "tier": "T3" },
+    { "id": "entity.t3.beta", "tier": "T3" }
+  ]
+}
