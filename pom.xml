@@ -51,6 +51,14 @@
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- In-memory SQL engine for RunStore integration tests. Test scope only:
+             it exercises the real guarded UPDATE / ON CONFLICT semantics without
+             requiring a live PostgreSQL instance in CI. -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
     <build>
         <plugins>
