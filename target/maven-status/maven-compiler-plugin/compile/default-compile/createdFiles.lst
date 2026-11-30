@@ -1,0 +1,4 @@
+com/eneik/factory/weight/WeightValidationException.class
+com/eneik/factory/weight/WeightValidationException$Reason.class
+com/eneik/factory/weight/EffectiveWeightCalculator.class
+com/eneik/factory/weight/Tier.class
