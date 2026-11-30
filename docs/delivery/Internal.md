@@ -1,4 +1,23 @@
-# Internal Delivery Notes
+# Internal
+
+## Anonymisation leak guard — verification
+
+The leak guard lives in `tools/leak_guard/` and is verified by a three-tier
+test pyramid under `tests/leak_guard/`:
+
+- `test_guard_unit.py` — pure hashing/matching: salted digest comparison,
+  malformed-line handling, exit-code mapping, injected-token falsification.
+- `test_registry_integration.py` — registry + audit integration: a seeded
+  blocked token yields a blocked PR outcome, a clean branch yields allowed.
+- `test_runner_e2e.py` — operator journey: the runner aborts before commit
+  and reports file and line without printing the blocked value.
+
+Verification command:
+
+```
+python -m unittest discover -s tests/leak_guard -t . -v
+```
+ Delivery Notes
 
 This file holds internal delivery decisions produced by the Technical Product Manager role.
 Each decision is a short, reviewable record. Implementation slices must conform to the

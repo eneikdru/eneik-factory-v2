@@ -1,0 +1,4 @@
+# Entity leak-guard registry.
+# Format: ENTITY_ID<TAB>SALTED_SHA256_DIGEST
+# The real value is never stored here; only its salted digest.
+# Populated by the anonymisation pipeline; empty by default.
