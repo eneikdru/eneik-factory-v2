@@ -10,7 +10,7 @@ so the guard itself cannot become the leak.
 
 ```bash
 ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/entity_leak_guard.py src docs
+  python3 scripts/entity_leak_guard.py --root .
 ```
 
 Exit codes:
@@ -26,12 +26,15 @@ Exit codes:
 Never commit the plaintext. Hash it locally and append the digest:
 
 ```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/hash_entity_name.py "Some Name"
+ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" python3 -c \
+  'import hashlib,os,sys; print(hashlib.sha256((os.environ["ENTITY_LEAK_GUARD_SALT"]+sys.argv[1]).encode()).hexdigest())' \
+  "Some Name"
 ```
 
 Paste the resulting 64-character hex digest into
-`tools/entity_leak_blocklist.json` under `digests`.
+`docs/factory-2.0/blocked_hashes.json` under `blocked_hashes`. The guard
+rejects any entry that is not a 64-character hex digest, so a plaintext name
+cannot be smuggled into the registry.
 
 ## Salt handling
 
@@ -42,5 +45,5 @@ guard fails loudly with exit code 2 rather than silently passing.
 ## Verification
 
 ```bash
-python -m pytest tools/test_entity_leak_guard.py -q
+python3 -m pytest scripts/test_entity_leak_guard.py -q
 ```
