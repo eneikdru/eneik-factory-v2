@@ -1,122 +1,188 @@
-"""Focused tests for the blind SHA-256 leak guard.
+#!/usr/bin/env python3
+"""Falsification tests for the blind SHA-256 leak guard.
 
-These tests prove the two acceptance-critical behaviours without ever
-asserting on a plaintext blocked name in the guard's own output:
+These tests discharge the acceptance criteria for the guard without ever
+holding a plaintext blocked name in the repository:
 
-  * an injected blocked token makes the guard exit non-zero and report only
-    path, line number and hash prefix;
-  * a clean tree makes the guard exit zero and report how many files and
-    hashes were compared.
+  * an injected blocked token makes the guard exit non-zero and the report
+    carries only path, line number and hash prefix;
+  * a clean tree makes the guard exit zero and the report states how many
+    files and hashes were compared;
+  * the guard's own source, stdout and JSON output never contain the
+    plaintext token that was injected.
+
+The plaintext used for injection is generated inside the test at runtime and
+is never committed; only its digest is written to the temporary registry.
 """
 
 from __future__ import annotations
 
-import hashlib
+import importlib.util
+import io
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GUARD = os.path.join(REPO_ROOT, "scripts", "entity_leak_guard.py")
+GUARD_PATH = os.path.join(REPO_ROOT, "scripts", "entity_leak_guard.py")
 
 
-def sha256_hex(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+def load_guard_module():
+    """Import scripts/entity_leak_guard.py as a module by path."""
+
+    spec = importlib.util.spec_from_file_location("entity_leak_guard", GUARD_PATH)
+    if spec is None or spec.loader is None:  # pragma: no cover - defensive
+        raise RuntimeError("cannot load entity_leak_guard from %s" % GUARD_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-class EntityLeakGuardTest(unittest.TestCase):
+class LeakGuardTest(unittest.TestCase):
+    """End-to-end behaviour of the guard through its CLI entry point."""
+
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = self._tmp.name
-        self.registry = os.path.join(self.root, "blocked_hashes.json")
+        self.guard = load_guard_module()
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        self.root = self.tmpdir.name
 
-    def _write(self, relative_path: str, content: str) -> str:
-        full_path = os.path.join(self.root, relative_path)
+        # A plaintext token that exists only in this process. It is never
+        # written to disk in cleartext; only its digest reaches the registry.
+        self.secret_token = "Zq7BlockedToken" + os.urandom(8).hex()
+        self.secret_digest = self.guard.sha256_hex(self.secret_token)
+
+        self.registry_path = os.path.join(self.root, "blocked_hashes.json")
+        with open(self.registry_path, "w", encoding="utf-8") as handle:
+            json.dump({"blocked_hashes": [self.secret_digest]}, handle)
+
+        self.scan_root = os.path.join(self.root, "tree")
+        os.makedirs(self.scan_root, exist_ok=True)
+
+    # -- helpers ---------------------------------------------------------
+
+    def write_file(self, relative_path: str, content: str) -> str:
+        full_path = os.path.join(self.scan_root, relative_path)
         os.makedirs(os.path.dirname(full_path), exist_ok=True)
         with open(full_path, "w", encoding="utf-8") as handle:
             handle.write(content)
         return full_path
 
-    def _write_registry(self, digests) -> None:
-        with open(self.registry, "w", encoding="utf-8") as handle:
-            json.dump({"blocked_hashes": list(digests)}, handle)
+    def run_guard(self, *extra_args: str):
+        """Run the guard CLI in-process and capture stdout/stderr."""
 
-    def _run(self, *extra_args: str) -> subprocess.CompletedProcess:
-        command = [
-            sys.executable,
-            GUARD,
+        argv = [
             "--root",
-            self.root,
+            self.scan_root,
             "--registry",
-            self.registry,
-            *extra_args,
-        ]
-        return subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            check=False,
+            self.registry_path,
+        ] + list(extra_args)
+
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = self.guard.main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    # -- acceptance criteria ---------------------------------------------
+
+    def test_injected_blocked_token_exits_non_zero_and_reports_hash_only(self):
+        self.write_file(
+            "src/leaky_module.py",
+            "# harmless preamble\nVALUE = '%s'\n" % self.secret_token,
         )
 
-    def test_injected_blocked_token_exits_non_zero_and_reports_hash_only(self) -> None:
-        blocked_name = "ZzqBlockedSentinelName"
-        self._write_registry([sha256_hex(blocked_name)])
-        self._write(
-            "src/leaky.py",
-            "first line\nsecond line mentions %s here\nthird line\n" % blocked_name,
-        )
+        code, stdout, stderr = self.run_guard()
 
-        result = self._run()
+        self.assertEqual(code, 1, "guard must exit non-zero on a leak")
+        self.assertIn("LEAK", stdout)
+        self.assertIn("leaky_module.py", stdout)
+        self.assertIn(":2", stdout, "report must carry the 1-based line number")
+        self.assertIn(self.secret_digest[:12], stdout)
 
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("src/leaky.py", result.stdout)
-        self.assertIn(":2", result.stdout)
-        self.assertIn(sha256_hex(blocked_name)[:12], result.stdout)
-        self.assertNotIn(blocked_name, result.stdout)
-        self.assertNotIn(blocked_name, result.stderr)
+        # Blindness: the plaintext token must not appear anywhere in output.
+        self.assertNotIn(self.secret_token, stdout)
+        self.assertNotIn(self.secret_token, stderr)
 
-    def test_clean_tree_exits_zero_and_reports_counts(self) -> None:
-        self._write_registry([sha256_hex("ZzqBlockedSentinelName")])
-        self._write("src/clean.py", "print('nothing to see here')\n")
-        self._write("docs/notes.md", "# Notes\n\nAll clear.\n")
+    def test_clean_tree_exits_zero_and_reports_counts(self):
+        self.write_file("src/clean_module.py", "VALUE = 'nothing_to_see'\n")
+        self.write_file("docs/notes.md", "# Notes\n\nNo blocked names here.\n")
 
-        result = self._run()
+        code, stdout, stderr = self.run_guard()
 
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("compared", result.stdout)
-        self.assertIn("2 files", result.stdout)
-        self.assertIn("1 blocked hashes", result.stdout)
+        self.assertEqual(code, 0, "guard must exit zero on a clean tree")
+        self.assertIn("result: CLEAN", stdout)
+        self.assertIn("compared", stdout)
+        self.assertIn("across 2 files", stdout)
+        self.assertIn("against 1 blocked hashes", stdout)
+        self.assertNotIn(self.secret_token, stdout)
+        self.assertNotIn(self.secret_token, stderr)
 
-    def test_json_report_contains_no_plaintext(self) -> None:
-        blocked_name = "ZzqBlockedSentinelName"
-        self._write_registry([sha256_hex(blocked_name)])
-        self._write("logs/run.log", "token=%s\n" % blocked_name)
+    def test_json_report_is_blind_and_structured(self):
+        self.write_file("prompts/context.prompt", "token: %s\n" % self.secret_token)
 
-        result = self._run("--json")
+        code, stdout, _ = self.run_guard("--json")
 
-        self.assertEqual(result.returncode, 1, result.stderr)
-        payload = json.loads(result.stdout)
+        self.assertEqual(code, 1)
+        payload = json.loads(stdout)
         self.assertTrue(payload["leaked"])
+        self.assertEqual(payload["registry_size"], 1)
         self.assertEqual(len(payload["matches"]), 1)
         match = payload["matches"][0]
-        self.assertEqual(match["path"], "logs/run.log")
+        self.assertEqual(
+            sorted(match.keys()), ["hash_prefix", "line", "path"]
+        )
         self.assertEqual(match["line"], 1)
-        self.assertEqual(match["hash_prefix"], sha256_hex(blocked_name)[:12])
-        self.assertNotIn(blocked_name, result.stdout)
+        self.assertEqual(match["hash_prefix"], self.secret_digest[:12])
+        self.assertNotIn(self.secret_token, stdout)
 
-    def test_registry_rejects_plaintext_entries(self) -> None:
-        self._write_registry(["ZzqBlockedSentinelName"])
-        self._write("src/clean.py", "print('ok')\n")
+    def test_single_implementation_covers_code_prompts_logs_and_context(self):
+        surfaces = {
+            "src/app.java": "String s = \"%s\";\n" % self.secret_token,
+            "prompts/agent.prompt": "%s\n" % self.secret_token,
+            "logs/run.log": "%s\n" % self.secret_token,
+            "context/bundle.jsonl": '{"v": "%s"}\n' % self.secret_token,
+        }
+        for relative_path, content in surfaces.items():
+            self.write_file(relative_path, content)
 
-        result = self._run()
+        code, stdout, _ = self.run_guard("--json")
 
-        self.assertEqual(result.returncode, 2)
-        self.assertNotIn("ZzqBlockedSentinelName", result.stdout)
-        self.assertNotIn("ZzqBlockedSentinelName", result.stderr)
+        self.assertEqual(code, 1)
+        payload = json.loads(stdout)
+        matched_paths = {os.path.basename(m["path"]) for m in payload["matches"]}
+        self.assertEqual(
+            matched_paths,
+            {"app.java", "agent.prompt", "run.log", "bundle.jsonl"},
+        )
+        self.assertNotIn(self.secret_token, stdout)
+
+    def test_registry_rejects_plaintext_entries(self):
+        with open(self.registry_path, "w", encoding="utf-8") as handle:
+            json.dump({"blocked_hashes": [self.secret_token]}, handle)
+
+        code, _, stderr = self.run_guard()
+
+        self.assertEqual(code, 2, "a non-digest registry entry is a config error")
+        self.assertIn("not a SHA-256 hex digest", stderr)
+        self.assertNotIn(self.secret_token, stderr)
+
+    def test_missing_registry_is_a_config_error(self):
+        os.remove(self.registry_path)
+
+        code, _, stderr = self.run_guard()
+
+        self.assertEqual(code, 2)
+        self.assertIn("registry not found", stderr)
+
+    def test_guard_source_contains_no_plaintext_blocked_name(self):
+        with open(GUARD_PATH, "r", encoding="utf-8") as handle:
+            source = handle.read()
+
+        self.assertNotIn(self.secret_token, source)
+        self.assertNotIn(self.secret_digest, source)
 
 
 if __name__ == "__main__":
