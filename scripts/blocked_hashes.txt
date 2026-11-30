@@ -1,0 +1,10 @@
+# Blind leak guard registry.
+#
+# One lowercase SHA-256 hex digest per line. Plaintext blocked names are
+# NEVER stored here - only their digests. To add a name, compute its digest
+# offline and append it; never commit the plaintext.
+#
+# Example (do not uncomment with a real name):
+#   printf '%s' 'some-blocked-name' | sha256sum | cut -d' ' -f1
+#
+# The test suite injects its own digest at runtime; this file may be empty.
