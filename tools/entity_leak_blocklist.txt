@@ -1,0 +1,10 @@
+# Blind SHA-256 leak guard blocklist.
+#
+# Each non-comment line is a salted SHA-256 hex digest of a blocked entity
+# name (lowercased, salt-prefixed). Plaintext names MUST NOT appear here.
+#
+# Regenerate with: python3 tools/entity_leak_digest.py <name> [<name> ...]
+# The salt is read from $ENTITY_LEAK_GUARD_SALT (see tools/entity_leak_guard.py).
+#
+# This file intentionally ships with no entries; populate it from the
+# orchestrator's private entity registry before enabling the CI gate.
