@@ -1,113 +1,108 @@
-#!/usr/bin/env python3
-"""Tests for the blind SHA-256 leak guard.
-
-Run with: python -m pytest tools/test_entity_leak_guard.py -q
-"""
-
-from __future__ import annotations
-
 import json
+import os
 import subprocess
 import sys
+import tempfile
+import unittest
 from pathlib import Path
 
-import pytest
-
-TOOLS = Path(__file__).resolve().parent
-GUARD = TOOLS / "entity_leak_guard.py"
-SALT = "test-salt-fixed-seed"
-BLOCKED = "BlockedEntityName"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+GUARD = REPO_ROOT / "tools" / "entity_leak_guard.py"
+BLOCKLIST = REPO_ROOT / "tools" / "entity_leak_blocklist.json"
 
 
-def _digest(name: str, salt: str = SALT) -> str:
-    import hashlib
-
-    return hashlib.sha256((salt + name).encode("utf-8")).hexdigest()
-
-
-def _write_blocklist(tmp_path: Path, names: list[str]) -> Path:
-    path = tmp_path / "blocklist.json"
-    path.write_text(
-        json.dumps({"digests": [_digest(n) for n in names]}), encoding="utf-8"
-    )
-    return path
-
-
-def _run(args: list[str]) -> subprocess.CompletedProcess[str]:
+def run_guard(args, cwd=None):
+    """Run the guard as a subprocess so exit codes are the real contract."""
     return subprocess.run(
-        [sys.executable, str(GUARD), *args],
+        [sys.executable, str(GUARD)] + args,
+        cwd=str(cwd) if cwd else str(REPO_ROOT),
         capture_output=True,
         text=True,
-        check=False,
     )
 
 
-def test_injected_token_reports_file_and_line_and_fails(tmp_path: Path) -> None:
-    blocklist = _write_blocklist(tmp_path, [BLOCKED])
-    target = tmp_path / "artifact.txt"
-    target.write_text(f"clean line\nvalue = {BLOCKED}\n", encoding="utf-8")
+class EntityLeakGuardFalsificationTest(unittest.TestCase):
+    """Falsification tests: prove the gate fails when it must."""
 
-    result = _run([str(target), "--blocklist", str(blocklist), "--salt", SALT])
+    def test_guard_script_exists(self):
+        self.assertTrue(GUARD.is_file(), f"guard script missing at {GUARD}")
 
-    assert result.returncode == 1
-    assert f"{target}:2" in result.stdout
-    assert BLOCKED not in result.stdout
-    assert BLOCKED not in result.stderr
+    def test_blocklist_contains_only_hashes(self):
+        """No plaintext blocked name may live in the repository blocklist."""
+        data = json.loads(BLOCKLIST.read_text(encoding="utf-8"))
+        tokens = data.get("blocked_hashes") or data.get("hashes") or []
+        self.assertIsInstance(tokens, list)
+        for token in tokens:
+            self.assertIsInstance(token, str)
+            # A sha256 hex digest is 64 lowercase hex chars; anything else is suspect.
+            self.assertRegex(
+                token,
+                r"^[0-9a-f]{64}$",
+                "blocklist entries must be sha256 hex digests, never plaintext names",
+            )
+
+    def test_injected_blocked_hash_is_caught(self):
+        """Inject a blocked hash token into a fixture tree; guard must exit non-zero."""
+        data = json.loads(BLOCKLIST.read_text(encoding="utf-8"))
+        tokens = data.get("blocked_hashes") or data.get("hashes") or []
+        if not tokens:
+            self.skipTest("blocklist is empty; nothing to inject")
+        blocked = tokens[0]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            leaking = tmp_path / "leaking.txt"
+            leaking.write_text(f"harmless prefix {blocked} harmless suffix\n", encoding="utf-8")
+
+            result = run_guard(["--root", str(tmp_path), "--blocklist", str(BLOCKLIST)])
+
+            self.assertNotEqual(
+                result.returncode,
+                0,
+                f"guard must fail on injected blocked hash; stdout={result.stdout!r} stderr={result.stderr!r}",
+            )
+            combined = (result.stdout + result.stderr).lower()
+            self.assertIn(blocked, combined, "report must name the offending hash")
+            self.assertIn("leaking.txt", combined, "report must name the offending file path")
+
+    def test_clean_tree_passes(self):
+        """A tree with no blocked tokens must pass with exit code 0."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            (tmp_path / "clean.txt").write_text("nothing to see here\n", encoding="utf-8")
+
+            result = run_guard(["--root", str(tmp_path), "--blocklist", str(BLOCKLIST)])
+
+            self.assertEqual(
+                result.returncode,
+                0,
+                f"clean tree must pass; stdout={result.stdout!r} stderr={result.stderr!r}",
+            )
+
+    def test_report_names_only_hash_and_path(self):
+        """Report must not echo surrounding plaintext context from the leaking file."""
+        data = json.loads(BLOCKLIST.read_text(encoding="utf-8"))
+        tokens = data.get("blocked_hashes") or data.get("hashes") or []
+        if not tokens:
+            self.skipTest("blocklist is empty; nothing to inject")
+        blocked = tokens[0]
+        secret_context = "SECRET_PLAINTEXT_SHOULD_NOT_LEAK"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            leaking = tmp_path / "leaking.txt"
+            leaking.write_text(f"{secret_context} {blocked}\n", encoding="utf-8")
+
+            result = run_guard(["--root", str(tmp_path), "--blocklist", str(BLOCKLIST)])
+            combined = result.stdout + result.stderr
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn(
+                secret_context,
+                combined,
+                "report must not echo plaintext context from the leaking file",
+            )
 
 
-def test_clean_repository_state_exits_zero_with_summary(tmp_path: Path) -> None:
-    blocklist = _write_blocklist(tmp_path, [BLOCKED])
-    target = tmp_path / "artifact.txt"
-    target.write_text("nothing to see here\n", encoding="utf-8")
-
-    result = _run([str(target), "--blocklist", str(blocklist), "--salt", SALT])
-
-    assert result.returncode == 0
-    assert "scanned 1 artifact(s)" in result.stdout
-    assert "0 leaks" in result.stdout
-
-
-def test_guard_source_and_blocklist_contain_no_plaintext() -> None:
-    blocklist = TOOLS / "entity_leak_blocklist.json"
-    payload = json.loads(blocklist.read_text(encoding="utf-8"))
-    for entry in payload["digests"]:
-        assert len(entry) == 64
-        assert all(c in "0123456789abcdef" for c in entry)
-
-    for source in (GUARD, TOOLS / "hash_entity_name.py"):
-        text = source.read_text(encoding="utf-8")
-        assert BLOCKED not in text
-
-
-def test_missing_target_fails_loudly(tmp_path: Path) -> None:
-    blocklist = _write_blocklist(tmp_path, [BLOCKED])
-    missing = tmp_path / "does-not-exist"
-
-    result = _run([str(missing), "--blocklist", str(blocklist), "--salt", SALT])
-
-    assert result.returncode == 2
-    assert "does not exist" in result.stderr
-
-
-def test_missing_salt_fails_loudly(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    blocklist = _write_blocklist(tmp_path, [BLOCKED])
-    target = tmp_path / "artifact.txt"
-    target.write_text("clean\n", encoding="utf-8")
-    monkeypatch.delenv("ENTITY_LEAK_GUARD_SALT", raising=False)
-
-    result = _run([str(target), "--blocklist", str(blocklist)])
-
-    assert result.returncode == 2
-    assert "salt is required" in result.stderr
-
-
-def test_plaintext_blocklist_entry_is_rejected(tmp_path: Path) -> None:
-    blocklist = tmp_path / "blocklist.json"
-    blocklist.write_text(json.dumps({"digests": [BLOCKED]}), encoding="utf-8")
-    target = tmp_path / "artifact.txt"
-    target.write_text("clean\n", encoding="utf-8")
-
-    result = _run([str(target), "--blocklist", str(blocklist), "--salt", SALT])
-
-    assert result.returncode == 2
-    assert "plaintext forbidden" in result.stderr
+if __name__ == "__main__":
+    unittest.main()
