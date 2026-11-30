@@ -1,0 +1,415 @@
+openapi: 3.1.0
+info:
+  title: Run Status Operator Contract
+  version: 1.0.0
+  description: |
+    Shared contract for operator-facing run status surfaces.
+
+    This document is the single source of truth that backend (BARCAN-TAG-02) and
+    operator UI (BARCAN-TAG-11) build against in parallel. It is a specification,
+    not an implementation.
+
+    Design constraints encoded here:
+      - A status poll that observes no transition is cheap: it returns a compact
+        projection plus a monotonic `version`, never the full transition history.
+      - `version` is monotonically non-decreasing per run and strictly increases
+        on every accepted state transition. Consumers may use it to skip
+        re-rendering when nothing changed.
+      - No field exposes internal worker implementation details (worker pool
+        identity, process ids, thread names, prompt or model internals). Only
+        domain-level orchestration facts are exposed.
+
+    Error semantics:
+      - 404 when the run id is unknown.
+      - 409 when a requested transition is illegal for the run's current state.
+      - 503 when the datastore backing run state is unavailable.
+
+servers:
+  - url: /
+    description: Same-origin deployment
+
+tags:
+  - name: run-status
+    description: Read-only operator views over orchestration run state
+
+paths:
+  /api/runs/{runId}/status:
+    get:
+      tags: [run-status]
+      operationId: getRunStatus
+      summary: Cheap status poll for a single run
+      description: |
+        Returns the compact status projection for a run. Intended for polling.
+        The response carries the run id, current stage, last completed stage,
+        attempt counts and a failure reason when present, plus a monotonic
+        `version`. It never carries transition history.
+
+        When no transition has occurred since the caller's last observed
+        `version`, the payload is identical apart from transport-level headers,
+        so a caller can cheaply detect a no-op poll by comparing `version`.
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - name: IfNoneMatchVersion
+          in: query
+          required: false
+          description: |
+            Optional optimistic-poll hint. When supplied and equal to the run's
+            current `version`, the server MAY respond 304 Not Modified with an
+            empty body. Callers must treat 304 as "no change since that version".
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+      responses:
+        '200':
+          description: Current status projection for the run.
+          headers:
+            ETag:
+              description: Opaque validator derived from the run `version`.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatusView'
+        '304':
+          description: |
+            No transition since the supplied `IfNoneMatchVersion`. Returned only
+            when the hint equals the current run `version`.
+        '404':
+          $ref: '#/components/responses/RunNotFound'
+        '503':
+          $ref: '#/components/responses/DatastoreUnavailable'
+
+  /api/runs/{runId}:
+    get:
+      tags: [run-status]
+      operationId: getRun
+      summary: Full run view including stage breakdown
+      description: |
+        Returns the run with its stage executions and per-stage attempt counts.
+        This is the richer view used when an operator opens a run; it is not
+        intended for tight polling loops. Transition history is explicitly out
+        of scope for this contract and is served by a separate, paged endpoint.
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          description: The run with its stage breakdown.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunDetailView'
+        '404':
+          $ref: '#/components/responses/RunNotFound'
+        '503':
+          $ref: '#/components/responses/DatastoreUnavailable'
+
+  /api/runs/{runId}/transitions:
+    post:
+      tags: [run-status]
+      operationId: requestRunTransition
+      summary: Request a run state transition
+      description: |
+        Requests a transition of the run to `targetStatus`. The transition is
+        validated against the run's current state; an illegal transition is
+        rejected with 409 and leaves the run unchanged.
+
+        The transition is applied as an atomically guarded update against the
+        run's current status and version. A concurrent request that loses the
+        race receives 409 with `reason: CONCURRENT_MODIFICATION` rather than
+        silently overwriting the winner.
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunTransitionRequest'
+      responses:
+        '200':
+          description: Transition accepted; returns the updated status projection.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatusView'
+        '400':
+          description: Malformed request body or missing required fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/RunNotFound'
+        '409':
+          $ref: '#/components/responses/IllegalTransition'
+        '503':
+          $ref: '#/components/responses/DatastoreUnavailable'
+
+components:
+  parameters:
+    RunId:
+      name: runId
+      in: path
+      required: true
+      description: Opaque identifier of an orchestration run.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+
+  responses:
+    RunNotFound:
+      description: No run exists with the supplied `runId`.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: RUN_NOT_FOUND
+            message: No run exists with the supplied identifier.
+    IllegalTransition:
+      description: |
+        The requested transition is not legal for the run's current state, or
+        the run was modified concurrently and the guarded update did not apply.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            illegal:
+              value:
+                code: ILLEGAL_TRANSITION
+                message: Transition from RUNNING to COMPLETED is not permitted.
+                currentStatus: RUNNING
+                requestedStatus: COMPLETED
+            concurrent:
+              value:
+                code: CONCURRENT_MODIFICATION
+                message: The run changed while the transition was being applied.
+    DatastoreUnavailable:
+      description: The datastore backing run state is unavailable.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: DATASTORE_UNAVAILABLE
+            message: Run state store is temporarily unavailable.
+
+  schemas:
+    RunStatus:
+      type: string
+      description: |
+        Lifecycle status of an orchestration run. Terminal values are
+        `COMPLETED`, `FAILED` and `CANCELLED`; no transition leaves a terminal
+        status.
+      enum:
+        - PENDING
+        - RUNNING
+        - PAUSED
+        - COMPLETED
+        - FAILED
+        - CANCELLED
+
+    StageStatus:
+      type: string
+      description: Lifecycle status of a single stage execution.
+      enum:
+        - PENDING
+        - RUNNING
+        - COMPLETED
+        - FAILED
+        - SKIPPED
+
+    RunStatusView:
+      type: object
+      description: |
+        Compact status projection for a run. This is the payload returned by the
+        cheap status poll and is deliberately free of history and of internal
+        worker implementation details.
+      additionalProperties: false
+      required:
+        - runId
+        - status
+        - version
+        - attemptCount
+      properties:
+        runId:
+          type: string
+          description: Opaque run identifier.
+        status:
+          $ref: '#/components/schemas/RunStatus'
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Monotonic version of the run. Strictly increases on every accepted
+            transition and never decreases. Consumers compare this value to
+            detect whether anything changed since their last poll.
+        currentStage:
+          type: [object, 'null']
+          description: |
+            The stage currently executing, or null when the run is not in an
+            executing state.
+          additionalProperties: false
+          required:
+            - stageId
+            - stageName
+            - status
+            - attemptCount
+          properties:
+            stageId:
+              type: string
+            stageName:
+              type: string
+            status:
+              $ref: '#/components/schemas/StageStatus'
+            attemptCount:
+              type: integer
+              minimum: 0
+        lastCompletedStage:
+          type: [object, 'null']
+          description: |
+            The most recently completed stage, or null when no stage has
+            completed yet.
+          additionalProperties: false
+          required:
+            - stageId
+            - stageName
+            - completedAt
+          properties:
+            stageId:
+              type: string
+            stageName:
+              type: string
+            completedAt:
+              type: string
+              format: date-time
+        attemptCount:
+          type: integer
+          minimum: 0
+          description: Total number of stage attempts recorded for the run.
+        failureReason:
+          type: [string, 'null']
+          description: |
+            Human-readable failure reason. Present (non-null) only when the run
+            or its current stage has failed.
+        updatedAt:
+          type: string
+          format: date-time
+          description: Timestamp of the most recent accepted transition.
+
+    RunDetailView:
+      type: object
+      description: |
+        Full run view including the stage breakdown. Used when an operator opens
+        a run; not intended for tight polling.
+      additionalProperties: false
+      required:
+        - runId
+        - status
+        - version
+        - attemptCount
+        - stages
+      properties:
+        runId:
+          type: string
+        status:
+          $ref: '#/components/schemas/RunStatus'
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+        attemptCount:
+          type: integer
+          minimum: 0
+        failureReason:
+          type: [string, 'null']
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        stages:
+          type: array
+          description: Stage executions in execution order.
+          items:
+            $ref: '#/components/schemas/StageView'
+
+    StageView:
+      type: object
+      additionalProperties: false
+      required:
+        - stageId
+        - stageName
+        - status
+        - attemptCount
+      properties:
+        stageId:
+          type: string
+        stageName:
+          type: string
+        status:
+          $ref: '#/components/schemas/StageStatus'
+        attemptCount:
+          type: integer
+          minimum: 0
+        startedAt:
+          type: [string, 'null']
+          format: date-time
+        completedAt:
+          type: [string, 'null']
+          format: date-time
+        failureReason:
+          type: [string, 'null']
+
+    RunTransitionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - targetStatus
+        - expectedVersion
+      properties:
+        targetStatus:
+          $ref: '#/components/schemas/RunStatus'
+        expectedVersion:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            The `version` the caller last observed. The transition is applied
+            only if the run's current version still equals this value; otherwise
+            the request is rejected with 409 `CONCURRENT_MODIFICATION`.
+        reason:
+          type: [string, 'null']
+          description: Optional operator-supplied reason recorded with the transition.
+
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable error code.
+          enum:
+            - RUN_NOT_FOUND
+            - ILLEGAL_TRANSITION
+            - CONCURRENT_MODIFICATION
+            - DATASTORE_UNAVAILABLE
+            - INVALID_REQUEST
+        message:
+          type: string
+          description: Human-readable explanation. Not intended for programmatic branching.
+        currentStatus:
+          type: [string, 'null']
+          description: Present on ILLEGAL_TRANSITION; the run's status at rejection time.
+        requestedStatus:
+          type: [string, 'null']
+          description: Present on ILLEGAL_TRANSITION; the rejected target status.
