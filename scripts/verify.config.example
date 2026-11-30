@@ -1,0 +1,13 @@
+# Local verification configuration (example).
+# Copy to scripts/verify.config and source it, or export these variables.
+
+# Set to "false" ONLY for a documented emergency. When false, the local
+# verification runner prints an explicit warning that anonymisation is
+# UNENFORCED. The CI workflow always runs the guard and ignores this flag.
+LEAK_GUARD_ENABLED=true
+
+# Path to the blocked-hash manifest used by the leak guard.
+BLOCKED_HASHES=docs/factory-2.0/blocked_hashes.json
+
+# Where the guard writes its run log (scanned artifact count included).
+LEAK_GUARD_LOG=leak-guard.log
