@@ -1,33 +1,36 @@
 package com.eneik.factory.weight;
 
-import java.math.BigDecimal;
-
 /**
- * Weight tier with a rigid, non-negotiable ceiling.
+ * Rigid designation of the three weight tiers.
  *
- * <p>The ceiling is part of the tier's identity: a T1 entity can never exceed 1.5,
- * a T2 entity can never exceed 4.0, and a T3 entity can never exceed 8.0,
- * regardless of the multiplier supplied by any caller.
+ * <p>Each tier carries its base weight and its hard ceiling. These are the
+ * only authoritative values in the system: any other place that needs a tier
+ * ceiling must read it from here, never re-declare it.
  */
 public enum Tier {
 
-    T1(new BigDecimal("1.0"), new BigDecimal("1.5")),
-    T2(new BigDecimal("2.5"), new BigDecimal("4.0")),
-    T3(new BigDecimal("5.0"), new BigDecimal("8.0"));
+    /** Classical floor: base 1.0, hard ceiling 1.5. */
+    T1(1.0d, 1.5d),
 
-    private final BigDecimal baseWeight;
-    private final BigDecimal ceiling;
+    /** Transitional layer: base 2.5, ceiling 4.0. */
+    T2(2.5d, 4.0d),
 
-    Tier(BigDecimal baseWeight, BigDecimal ceiling) {
+    /** Modern entities: base 5.0, ceiling 8.0. */
+    T3(5.0d, 8.0d);
+
+    private final double baseWeight;
+    private final double ceiling;
+
+    Tier(double baseWeight, double ceiling) {
         this.baseWeight = baseWeight;
         this.ceiling = ceiling;
     }
 
-    public BigDecimal baseWeight() {
+    public double baseWeight() {
         return baseWeight;
     }
 
-    public BigDecimal ceiling() {
+    public double ceiling() {
         return ceiling;
     }
 }
