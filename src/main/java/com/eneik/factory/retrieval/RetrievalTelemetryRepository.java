@@ -128,6 +128,60 @@ public class RetrievalTelemetryRepository {
     }
 
     /**
+     * Returns the run's tie-break rule, or throws when the run does not exist.
+     *
+     * @throws RetrievalRunNotFoundException when no run with the given id exists
+     */
+    public String findTieBreakByRunId(long runId) {
+        String sql = "SELECT tie_break FROM retrieval_run WHERE id = ?";
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, runId);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                if (!resultSet.next()) {
+                    throw new RetrievalRunNotFoundException(runId);
+                }
+                return resultSet.getString("tie_break");
+            }
+        } catch (SQLException e) {
+            throw new RetrievalTelemetryException("failed to read run " + runId, e);
+        }
+    }
+
+    /**
+     * Returns the most recent runs, newest first, capped at {@code limit}.
+     *
+     * <p>The sort is stable: {@code created_at DESC, id DESC} guarantees a total
+     * order even when two runs share a timestamp.
+     */
+    public List<RetrievalRunSummary> findRecentRuns(int limit) {
+        if (limit <= 0) {
+            throw new IllegalArgumentException("limit must be positive");
+        }
+        String sql = "SELECT id, run_key, status, tie_break, created_at "
+                + "FROM retrieval_run ORDER BY created_at DESC, id DESC LIMIT ?";
+        List<RetrievalRunSummary> result = new ArrayList<>();
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setInt(1, limit);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    Timestamp createdAt = resultSet.getTimestamp("created_at");
+                    result.add(new RetrievalRunSummary(
+                            resultSet.getLong("id"),
+                            resultSet.getString("run_key"),
+                            resultSet.getString("status"),
+                            resultSet.getString("tie_break"),
+                            createdAt == null ? null : createdAt.toInstant()));
+                }
+            }
+        } catch (SQLException e) {
+            throw new RetrievalTelemetryException("failed to read run history", e);
+        }
+        return result;
+    }
+
+    /**
      * Returns all selections for a run, ordered by effective weight descending.
      */
     public List<RetrievalSelection> findSelectionsByRunId(long runId) {
