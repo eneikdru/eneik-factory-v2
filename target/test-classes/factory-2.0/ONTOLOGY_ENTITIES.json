@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "description": "Single source of truth for entity tiers and weight bounds. No other file may repeat these numeric constants.",
+  "tiers": {
+    "T3": { "base_weight": 5.0, "max_weight": 8.0 },
+    "T2": { "base_weight": 2.5, "max_weight": 4.0 },
+    "T1": { "base_weight": 1.0, "max_weight": 1.5 }
+  },
+  "entities": [
+    { "code": "EWO_CORE", "tier": "T3" },
+    { "code": "EWO_SERVICE", "tier": "T2" },
+    { "code": "EWO_ADAPTER", "tier": "T1" }
+  ]
+}
