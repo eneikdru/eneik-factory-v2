@@ -20,6 +20,13 @@ import javax.sql.DataSource;
  */
 public class RetrievalTelemetryRepository {
 
+    /**
+     * Retention window in days. Runs older than this are purged; selections are
+     * removed by the ON DELETE CASCADE on retrieval_selection.run_id, so newer
+     * runs never lose their referential integrity.
+     */
+    public static final int RETENTION_DAYS = 90;
+
     private static final String STATUS_COMPLETED = "COMPLETED";
     private static final String STATUS_DEGRADED = "DEGRADED";
 
