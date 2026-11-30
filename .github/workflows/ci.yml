@@ -1,25 +1,65 @@
 name: CI
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
   push:
-    branches:
-      - main
+    branches: ["**"]
+  pull_request:
+
+env:
+  # Set to "true" only for a deliberate, temporary bypass of the anonymisation gate.
+  # When true the pipeline emits an explicit warning that anonymisation is UNENFORCED.
+  ENTITY_LEAK_GUARD_DISABLED: "false"
 
 jobs:
-  backend-verification:
-    name: Backend Verification
+  build:
+    name: Build and verify
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '21'
+          distribution: temurin
+          java-version: "21"
+          cache: maven
 
-      - name: Run Maven tests
-        run: mvn clean test
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Entity leak guard (blocking anonymisation gate)
+        id: entity_leak_guard
+        run: |
+          set -euo pipefail
+          if [ "${ENTITY_LEAK_GUARD_DISABLED:-false}" = "true" ]; then
+            echo "::warning title=Anonymisation UNENFORCED::ENTITY_LEAK_GUARD_DISABLED=true - the entity leak guard stage was skipped. Anonymisation is NOT enforced for this run."
+            echo "entity_leak_guard=skipped" >> "$GITHUB_OUTPUT"
+            echo "entity_leak_guard_scanned=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python scripts/entity_leak_guard.py --root . --report entity-leak-guard-report.json
+          scanned=$(python -c "import json;print(json.load(open('entity-leak-guard-report.json')).get('scanned_artifacts', 0))")
+          echo "entity_leak_guard=passed" >> "$GITHUB_OUTPUT"
+          echo "entity_leak_guard_scanned=${scanned}" >> "$GITHUB_OUTPUT"
+          echo "Entity leak guard PASSED - scanned artifacts: ${scanned}"
+
+      - name: Record guard result in run log
+        if: always()
+        run: |
+          echo "=== Anonymisation gate summary ==="
+          echo "stage_status=${{ steps.entity_leak_guard.outputs.entity_leak_guard || 'failed' }}"
+          echo "scanned_artifacts=${{ steps.entity_leak_guard.outputs.entity_leak_guard_scanned || '0' }}"
+
+      - name: Build and test
+        run: mvn -B --no-transfer-progress verify
+
+      - name: Upload guard report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: entity-leak-guard-report
+          path: entity-leak-guard-report.json
+          if-no-files-found: ignore
