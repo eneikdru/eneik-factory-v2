@@ -1,33 +1,31 @@
 package com.eneik.factory.orchestration;
 
 /**
- * Typed rejection of a transition that the state machine does not permit.
- *
- * <p>Thrown before any state is persisted, so a rejected request leaves the
- * run untouched.</p>
+ * Typed error raised when a transition is not declared by the state machine.
+ * Thrown before any persistence call, so a rejected transition persists nothing.
  */
 public class IllegalTransitionException extends RuntimeException {
 
-    private final String stageId;
-    private final StageStatus from;
-    private final StageStatus to;
+    private final String entity;
+    private final String from;
+    private final String to;
 
-    public IllegalTransitionException(String stageId, StageStatus from, StageStatus to) {
-        super("Illegal transition for stage '" + stageId + "': " + from + " -> " + to);
-        this.stageId = stageId;
+    public IllegalTransitionException(String entity, String from, String to) {
+        super("Illegal transition for " + entity + ": " + from + " -> " + to);
+        this.entity = entity;
         this.from = from;
         this.to = to;
     }
 
-    public String getStageId() {
-        return stageId;
+    public String getEntity() {
+        return entity;
     }
 
-    public StageStatus getFrom() {
+    public String getFrom() {
         return from;
     }
 
-    public StageStatus getTo() {
+    public String getTo() {
         return to;
     }
 }
