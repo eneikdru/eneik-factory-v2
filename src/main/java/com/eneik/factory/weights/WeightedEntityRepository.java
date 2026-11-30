@@ -3,18 +3,21 @@ package com.eneik.factory.weights;
 import java.util.List;
 
 /**
- * Read-only source of weighted entities for the operator read model.
+ * Read-side port for the effective-weight read model.
  *
- * <p>Deliberately a narrow port rather than a full persistence abstraction: the
- * read model only needs to fetch the current entities of one tier. Implementations
- * are expected to push the tier filter down to the store so that the read model
- * never loads the whole registry or its history.</p>
+ * <p>Implementations must return entities for a single tier already ordered by effective
+ * weight descending, and must not materialise the full history of the registry: the
+ * ordering and the tier filter belong to the storage layer, not to the caller.
  */
 public interface WeightedEntityRepository {
 
     /**
-     * Returns the current entities of the given tier. Never null; an empty list
-     * means the tier currently has no entities.
+     * Returns the entities of one tier, ordered by effective weight descending.
+     *
+     * <p>Returns an empty list when the tier holds no entities. Never returns {@code null}.
+     *
+     * @param tier the tier to read, never {@code null}
+     * @return the tier's entities in descending effective-weight order
      */
-    List<WeightedEntity> findByTier(Tier tier);
+    List<WeightedEntity> findByTierOrderByEffectiveWeightDesc(Tier tier);
 }

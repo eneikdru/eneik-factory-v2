@@ -1,7 +1,6 @@
 package com.eneik.factory.weights;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -9,131 +8,115 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 
 class WeightReadModelServiceTest {
 
-    /**
-     * In-memory repository that records how many times each tier was queried,
-     * so the test can prove the read model does not scan all tiers to answer a
-     * single-tier query.
-     */
+    /** In-memory port that records how many times it was asked for a tier. */
     private static final class RecordingRepository implements WeightedEntityRepository {
 
         private final Map<Tier, List<WeightedEntity>> byTier = new EnumMap<>(Tier.class);
-        private final AtomicInteger calls = new AtomicInteger();
+        private final List<Tier> requested = new ArrayList<>();
 
-        RecordingRepository(List<WeightedEntity> entities) {
-            for (Tier tier : Tier.values()) {
-                byTier.put(tier, new ArrayList<>());
-            }
-            for (WeightedEntity entity : entities) {
-                byTier.get(entity.tier()).add(entity);
-            }
+        void put(Tier tier, WeightedEntity... entities) {
+            byTier.computeIfAbsent(tier, key -> new ArrayList<>()).addAll(List.of(entities));
         }
 
         @Override
-        public List<WeightedEntity> findByTier(Tier tier) {
-            calls.incrementAndGet();
-            return new ArrayList<>(byTier.get(tier));
-        }
-
-        int calls() {
-            return calls.get();
+        public List<WeightedEntity> findByTierOrderByEffectiveWeightDesc(Tier tier) {
+            requested.add(tier);
+            return new ArrayList<>(byTier.getOrDefault(tier, List.of()));
         }
     }
 
     @Test
     void groupsByTierAndSortsByEffectiveWeightDescending() {
-        List<WeightedEntity> entities = List.of(
-                new WeightedEntity("ENT-001", Tier.T1, 1.0d),
-                new WeightedEntity("ENT-002", Tier.T1, 1.4d),
-                new WeightedEntity("ENT-003", Tier.T2, 2.5d),
-                new WeightedEntity("ENT-004", Tier.T2, 3.9d),
-                new WeightedEntity("ENT-005", Tier.T3, 5.0d),
-                new WeightedEntity("ENT-006", Tier.T3, 7.5d));
-        WeightReadModelService service = new WeightReadModelService(new RecordingRepository(entities));
+        RecordingRepository repository = new RecordingRepository();
+        repository.put(Tier.T3,
+                new WeightedEntity("ENT-003", Tier.T3, 5.0),
+                new WeightedEntity("ENT-001", Tier.T3, 8.0),
+                new WeightedEntity("ENT-002", Tier.T3, 6.5));
+        repository.put(Tier.T2,
+                new WeightedEntity("ENT-010", Tier.T2, 2.5),
+                new WeightedEntity("ENT-011", Tier.T2, 4.0));
+        repository.put(Tier.T1,
+                new WeightedEntity("ENT-020", Tier.T1, 1.0));
 
-        Map<Tier, TierWeightView> all = service.viewForAllTiers();
-
-        assertEquals(List.of("ENT-002", "ENT-001"), ids(all.get(Tier.T1)));
-        assertEquals(List.of("ENT-004", "ENT-003"), ids(all.get(Tier.T2)));
-        assertEquals(List.of("ENT-006", "ENT-005"), ids(all.get(Tier.T3)));
-    }
-
-    @Test
-    void emptyTierReturnsEmptyCollectionWithTierEchoed() {
-        WeightReadModelService service = new WeightReadModelService(
-                new RecordingRepository(List.of(new WeightedEntity("ENT-001", Tier.T3, 5.0d))));
-
-        TierWeightView view = service.viewForTier(Tier.T1);
-
-        assertEquals(Tier.T1, view.tier());
-        assertNotNull(view.entities());
-        assertTrue(view.entities().isEmpty());
-    }
-
-    @Test
-    void singleTierQueryDoesNotScanOtherTiers() {
-        RecordingRepository repository = new RecordingRepository(List.of(
-                new WeightedEntity("ENT-001", Tier.T1, 1.0d),
-                new WeightedEntity("ENT-002", Tier.T2, 2.5d),
-                new WeightedEntity("ENT-003", Tier.T3, 5.0d)));
         WeightReadModelService service = new WeightReadModelService(repository);
+        List<TierWeightView> views = service.readAllTiers();
 
-        service.viewForTier(Tier.T2);
+        assertEquals(List.of(Tier.T1, Tier.T2, Tier.T3),
+                views.stream().map(TierWeightView::getTier).toList());
 
-        assertEquals(1, repository.calls(),
-                "a single-tier query must hit the repository exactly once");
+        TierWeightView t3 = views.get(2);
+        assertEquals(List.of("ENT-001", "ENT-002", "ENT-003"),
+                t3.getEntities().stream().map(WeightedEntity::getEntityCode).toList());
+        assertEquals(8.0, t3.getEntities().get(0).getEffectiveWeight(), 1e-9);
+
+        TierWeightView t2 = views.get(1);
+        assertEquals(List.of("ENT-011", "ENT-010"),
+                t2.getEntities().stream().map(WeightedEntity::getEntityCode).toList());
+
+        TierWeightView t1 = views.get(0);
+        assertEquals(1, t1.getEntities().size());
+    }
+
+    @Test
+    void emptyTierIsEchoedWithEmptyCollection() {
+        RecordingRepository repository = new RecordingRepository();
+        repository.put(Tier.T3, new WeightedEntity("ENT-001", Tier.T3, 5.0));
+
+        WeightReadModelService service = new WeightReadModelService(repository);
+        TierWeightView t2 = service.readTier("T2");
+
+        assertEquals(Tier.T2, t2.getTier());
+        assertTrue(t2.getEntities().isEmpty());
     }
 
     @Test
     void unknownTierIsRejected() {
-        WeightReadModelService service = new WeightReadModelService(
-                new RecordingRepository(List.of()));
+        WeightReadModelService service = new WeightReadModelService(new RecordingRepository());
 
         UnknownTierException error = assertThrows(UnknownTierException.class,
-                () -> service.viewForTier("T9"));
+                () -> service.readTier("T9"));
+        assertEquals("T9", error.getRequestedTier());
 
-        assertEquals("T9", error.requestedTier());
+        assertThrows(UnknownTierException.class, () -> service.readTier((String) null));
+        assertThrows(UnknownTierException.class, () -> service.readTier("  "));
     }
 
     @Test
-    void blankTierIsRejected() {
-        WeightReadModelService service = new WeightReadModelService(
-                new RecordingRepository(List.of()));
-
-        assertThrows(UnknownTierException.class, () -> service.viewForTier("  "));
+    void wireValueParsingIsStrictButCaseInsensitive() {
+        assertEquals(Tier.T3, Tier.requireWireValue("t3"));
+        assertEquals(Tier.T1, Tier.requireWireValue(" T1 "));
+        assertThrows(UnknownTierException.class, () -> Tier.requireWireValue("T4"));
     }
 
     @Test
-    void tierNamesAreCaseInsensitiveOnTheWire() {
-        WeightReadModelService service = new WeightReadModelService(
-                new RecordingRepository(List.of(new WeightedEntity("ENT-001", Tier.T3, 5.0d))));
+    void readDelegatesToRepositoryPerTierWithoutFullScan() {
+        RecordingRepository repository = new RecordingRepository();
+        repository.put(Tier.T1, new WeightedEntity("ENT-020", Tier.T1, 1.0));
+        repository.put(Tier.T2, new WeightedEntity("ENT-010", Tier.T2, 2.5));
+        repository.put(Tier.T3, new WeightedEntity("ENT-001", Tier.T3, 5.0));
 
-        TierWeightView view = service.viewForTier("t3");
+        WeightReadModelService service = new WeightReadModelService(repository);
+        service.readAllTiers();
 
-        assertEquals(Tier.T3, view.tier());
-        assertEquals(1, view.entities().size());
+        assertEquals(List.of(Tier.T1, Tier.T2, Tier.T3), repository.requested);
     }
 
     @Test
-    void tierBaseWeightsAndCeilingsMatchTheContract() {
-        assertEquals(1.0d, Tier.T1.baseWeight(), 0.0d);
-        assertEquals(1.5d, Tier.T1.ceiling(), 0.0d);
-        assertEquals(2.5d, Tier.T2.baseWeight(), 0.0d);
-        assertEquals(4.0d, Tier.T2.ceiling(), 0.0d);
-        assertEquals(5.0d, Tier.T3.baseWeight(), 0.0d);
-        assertEquals(8.0d, Tier.T3.ceiling(), 0.0d);
-    }
+    void equalWeightsAreOrderedDeterministicallyByEntityCode() {
+        RecordingRepository repository = new RecordingRepository();
+        repository.put(Tier.T3,
+                new WeightedEntity("ENT-002", Tier.T3, 5.0),
+                new WeightedEntity("ENT-001", Tier.T3, 5.0));
 
-    private static List<String> ids(TierWeightView view) {
-        List<String> ids = new ArrayList<>();
-        for (WeightedEntity entity : view.entities()) {
-            ids.add(entity.entityId());
-        }
-        return ids;
+        WeightReadModelService service = new WeightReadModelService(repository);
+        TierWeightView view = service.readTier(Tier.T3);
+
+        assertEquals(List.of("ENT-001", "ENT-002"),
+                view.getEntities().stream().map(WeightedEntity::getEntityCode).toList());
     }
 }

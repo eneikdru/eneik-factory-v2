@@ -1,50 +1,55 @@
 package com.eneik.factory.weights;
 
+import java.util.Locale;
+import java.util.Optional;
+
 /**
- * The three-tier weight hierarchy.
+ * Rigid tier designator for the effective-weight read model.
  *
- * <p>Rigid designator (BARCAN-TAG-02): each constant fixes one meaning for the
- * whole system. T3 (modern entities) outranks T2 (transitional) which outranks
- * T1 (classical floor). Base weights and hard ceilings are part of the
- * contract and must not be redefined elsewhere.</p>
+ * <p>One identifier, one meaning: the wire value of a tier is exactly its enum name in
+ * upper case ({@code T1}, {@code T2}, {@code T3}). Parsing is strict and case-insensitive
+ * only at the boundary; an unrecognised value is never coerced into a default tier.
  */
 public enum Tier {
+    T1,
+    T2,
+    T3;
 
-    T1(1.0d, 1.5d),
-    T2(2.5d, 4.0d),
-    T3(5.0d, 8.0d);
-
-    private final double baseWeight;
-    private final double ceiling;
-
-    Tier(double baseWeight, double ceiling) {
-        this.baseWeight = baseWeight;
-        this.ceiling = ceiling;
-    }
-
-    public double baseWeight() {
-        return baseWeight;
-    }
-
-    public double ceiling() {
-        return ceiling;
+    /**
+     * Resolves a wire value to a tier without throwing.
+     *
+     * @param raw the raw wire value, may be {@code null}
+     * @return the matching tier, or empty when the value is null, blank or unknown
+     */
+    public static Optional<Tier> fromWireValue(String raw) {
+        if (raw == null) {
+            return Optional.empty();
+        }
+        String normalised = raw.trim().toUpperCase(Locale.ROOT);
+        if (normalised.isEmpty()) {
+            return Optional.empty();
+        }
+        for (Tier tier : values()) {
+            if (tier.name().equals(normalised)) {
+                return Optional.of(tier);
+            }
+        }
+        return Optional.empty();
     }
 
     /**
-     * Resolves a tier from its wire name. Case-insensitive on input, but the
-     * canonical name is the enum constant name.
+     * Resolves a wire value to a tier, rejecting unknown values.
      *
-     * @throws UnknownTierException when the name does not designate a tier
+     * @param raw the raw wire value
+     * @return the matching tier
+     * @throws UnknownTierException when the value is null, blank or not a known tier
      */
-    public static Tier fromWireName(String wireName) {
-        if (wireName == null || wireName.isBlank()) {
-            throw new UnknownTierException(String.valueOf(wireName));
-        }
-        for (Tier tier : values()) {
-            if (tier.name().equalsIgnoreCase(wireName.trim())) {
-                return tier;
-            }
-        }
-        throw new UnknownTierException(wireName);
+    public static Tier requireWireValue(String raw) {
+        return fromWireValue(raw).orElseThrow(() -> new UnknownTierException(raw));
+    }
+
+    /** The canonical wire value for this tier. */
+    public String wireValue() {
+        return name();
     }
 }
