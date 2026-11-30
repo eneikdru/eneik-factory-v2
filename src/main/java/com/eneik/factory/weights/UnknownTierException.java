@@ -1,11 +1,10 @@
 package com.eneik.factory.weights;
 
 /**
- * Raised when a request names a tier that does not exist.
+ * Raised when a request names a tier that is not part of the weight hierarchy.
  *
- * <p>Contract: this maps to a 400-range client error at the API boundary. It is
- * deliberately not a 500 — an unknown tier is a malformed request, not a
- * server fault.</p>
+ * <p>This is a client contract violation and must surface as a 400-range error at the
+ * API boundary, never as an empty result.
  */
 public class UnknownTierException extends RuntimeException {
 

@@ -1,50 +1,53 @@
 package com.eneik.factory.weights;
 
 /**
- * The three-tier weight hierarchy.
+ * Three-tier weight hierarchy (rigid designators).
  *
- * <p>Rigid designator (BARCAN-TAG-02): each constant fixes one meaning for the
- * whole system. T3 (modern entities) outranks T2 (transitional) which outranks
- * T1 (classical floor). Base weights and hard ceilings are part of the
- * contract and must not be redefined elsewhere.</p>
+ * <p>T3 (modern) has decisive priority over T2 (transitional), which has priority over
+ * T1 (classical floor). The designator string is the single, stable external name of the tier.
  */
 public enum Tier {
 
-    T1(1.0d, 1.5d),
-    T2(2.5d, 4.0d),
-    T3(5.0d, 8.0d);
+    T1("T1", 1.0, 1.5),
+    T2("T2", 2.5, 4.0),
+    T3("T3", 5.0, 8.0);
 
+    private final String designator;
     private final double baseWeight;
-    private final double ceiling;
+    private final double ceilingWeight;
 
-    Tier(double baseWeight, double ceiling) {
+    Tier(String designator, double baseWeight, double ceilingWeight) {
+        this.designator = designator;
         this.baseWeight = baseWeight;
-        this.ceiling = ceiling;
+        this.ceilingWeight = ceilingWeight;
+    }
+
+    public String designator() {
+        return designator;
     }
 
     public double baseWeight() {
         return baseWeight;
     }
 
-    public double ceiling() {
-        return ceiling;
+    public double ceilingWeight() {
+        return ceilingWeight;
     }
 
     /**
-     * Resolves a tier from its wire name. Case-insensitive on input, but the
-     * canonical name is the enum constant name.
+     * Resolves a tier by its rigid designator.
      *
-     * @throws UnknownTierException when the name does not designate a tier
+     * @throws UnknownTierException if the designator does not name a known tier
      */
-    public static Tier fromWireName(String wireName) {
-        if (wireName == null || wireName.isBlank()) {
-            throw new UnknownTierException(String.valueOf(wireName));
+    public static Tier fromDesignator(String designator) {
+        if (designator == null) {
+            throw new UnknownTierException(null);
         }
         for (Tier tier : values()) {
-            if (tier.name().equalsIgnoreCase(wireName.trim())) {
+            if (tier.designator.equals(designator)) {
                 return tier;
             }
         }
-        throw new UnknownTierException(wireName);
+        throw new UnknownTierException(designator);
     }
 }

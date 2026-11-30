@@ -2,35 +2,26 @@ package com.eneik.factory.weights;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.EnumMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 /**
  * Operator read model for effective weights per tier.
  *
- * <p>Contract:</p>
+ * <p>Contract (rigid designators, BARCAN-TAG-02):
  * <ul>
- *   <li>Results are grouped by tier and, within a tier, sorted by effective
- *       weight descending.</li>
- *   <li>A tier with no entities yields an empty collection with the tier echoed,
- *       not an error.</li>
- *   <li>An unknown tier yields an {@link UnknownTierException}, which the API
- *       boundary maps to a 400-range error.</li>
- *   <li>The repository is queried per tier, so the read model never loads all
- *       history rows to answer a single-tier query.</li>
+ *   <li>Results are grouped by tier and sorted by effective weight descending.</li>
+ *   <li>A tier with no entities yields an empty collection with the tier echoed.</li>
+ *   <li>An unknown tier is a contract violation and raises {@link UnknownTierException}
+ *       (mapped to a 400-range error at the API boundary).</li>
+ *   <li>Entities are streamed from the repository per tier, so the response is produced
+ *       without loading all history rows.</li>
  * </ul>
  */
-public class WeightReadModelService {
+public final class WeightReadModelService {
 
-    /**
-     * Descending by effective weight; ties broken by entity id so the ordering
-     * is total and deterministic across runs.
-     */
-    private static final Comparator<WeightedEntity> BY_WEIGHT_DESC =
-            Comparator.comparingDouble(WeightedEntity::effectiveWeight)
-                    .reversed()
+    private static final Comparator<WeightedEntity> BY_EFFECTIVE_WEIGHT_DESC =
+            Comparator.comparingDouble(WeightedEntity::effectiveWeight).reversed()
                     .thenComparing(WeightedEntity::entityId);
 
     private final WeightedEntityRepository repository;
@@ -40,38 +31,30 @@ public class WeightReadModelService {
     }
 
     /**
-     * Returns the read model for a single tier named on the wire.
+     * Returns the effective-weight view for a single tier.
      *
-     * @throws UnknownTierException when {@code tierName} does not designate a tier
+     * @param tierName the rigid tier designator (e.g. {@code T1}, {@code T2}, {@code T3})
+     * @return a view echoing the tier and listing its entities sorted by effective weight descending
+     * @throws UnknownTierException if {@code tierName} is not a known tier
      */
-    public TierWeightView viewForTier(String tierName) {
-        Tier tier = Tier.fromWireName(tierName);
-        return viewForTier(tier);
-    }
-
-    /**
-     * Returns the read model for a single tier.
-     */
-    public TierWeightView viewForTier(Tier tier) {
-        Objects.requireNonNull(tier, "tier");
-        List<WeightedEntity> entities = repository.findByTier(tier);
-        if (entities == null) {
-            entities = List.of();
+    public TierWeightView readTier(String tierName) {
+        Tier tier = Tier.fromDesignator(tierName);
+        List<WeightedEntity> entities = new ArrayList<>();
+        try (var stream = repository.streamByTier(tier)) {
+            stream.forEach(entities::add);
         }
-        List<WeightedEntity> sorted = new ArrayList<>(entities);
-        sorted.sort(BY_WEIGHT_DESC);
-        return new TierWeightView(tier, sorted);
+        entities.sort(BY_EFFECTIVE_WEIGHT_DESC);
+        return new TierWeightView(tier, entities);
     }
 
     /**
-     * Returns the read model for every tier, grouped by tier. Every tier is
-     * present in the result, including tiers with no entities.
+     * Returns the effective-weight view for every known tier, each grouped and sorted.
      */
-    public Map<Tier, TierWeightView> viewForAllTiers() {
-        Map<Tier, TierWeightView> result = new EnumMap<>(Tier.class);
+    public List<TierWeightView> readAllTiers() {
+        List<TierWeightView> views = new ArrayList<>();
         for (Tier tier : Tier.values()) {
-            result.put(tier, viewForTier(tier));
+            views.add(readTier(tier.designator()));
         }
-        return result;
+        return views;
     }
 }
