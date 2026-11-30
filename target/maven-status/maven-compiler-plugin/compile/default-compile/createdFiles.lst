@@ -1,0 +1,7 @@
+com/eneik/ontology/OntologyParser.class
+com/eneik/ontology/OntologyParser$OntologyRecordBuilder.class
+com/eneik/ontology/OntologyRecord.class
+com/eneik/ontology/OntologySlot.class
+com/eneik/ontology/OntologyParser$OntologySlotBuilder.class
+com/eneik/ontology/OntologyValidationException.class
+com/eneik/ontology/OntologyDocument.class
