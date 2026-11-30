@@ -1,179 +1,197 @@
 package com.eneik.factory.retrieval;
 
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import javax.sql.DataSource;
+import java.util.Objects;
 
 /**
- * Persists retrieval decisions (selected slot ids, effective weights, tie-break)
- * so later calibration and A/B comparison have real evidence to work from.
+ * Persists retrieval decisions for audit and calibration.
  *
- * <p>Implemented against plain JDBC ({@link DataSource}) so no additional
- * dependency is required beyond the JDBC driver already present at runtime.
+ * <p>A retrieval run is written as one header row plus its selection rows inside a single
+ * transaction: either the whole decision is recorded or nothing is. A run whose slot load
+ * failed is recorded as {@code DEGRADED} with the failed slot id, never as {@code FAILED}.
  */
 public class RetrievalTelemetryRepository {
 
-    private static final String STATUS_COMPLETED = "COMPLETED";
-    private static final String STATUS_DEGRADED = "DEGRADED";
+    public static final String STATUS_COMPLETED = "COMPLETED";
+    public static final String STATUS_DEGRADED = "DEGRADED";
+    public static final String STATUS_FAILED = "FAILED";
 
-    private final DataSource dataSource;
+    private static final String INSERT_RUN =
+            "INSERT INTO retrieval_run (run_id, query_text, status, degraded_reason, created_at) "
+                    + "VALUES (?, ?, ?, ?, ?)";
 
-    public RetrievalTelemetryRepository(DataSource dataSource) {
-        this.dataSource = dataSource;
+    private static final String INSERT_SELECTION =
+            "INSERT INTO retrieval_selection "
+                    + "(run_id, slot_id, entity_id, effective_weight, tier, tie_break, rank_position, failed) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+
+    private static final String SELECT_BY_RUN =
+            "SELECT slot_id, entity_id, effective_weight, tier, tie_break, rank_position, failed "
+                    + "FROM retrieval_selection WHERE run_id = ? "
+                    + "ORDER BY effective_weight DESC, rank_position ASC";
+
+    private static final String PURGE_OLD_RUNS =
+            "DELETE FROM retrieval_run WHERE created_at < ?";
+
+    private final Connection connection;
+
+    public RetrievalTelemetryRepository(Connection connection) {
+        this.connection = Objects.requireNonNull(connection, "connection");
     }
 
     /**
-     * Records a completed retrieval run together with its selections.
+     * Records a completed retrieval run and its selections atomically.
      *
-     * @param runKey    stable identifier of the retrieval run
-     * @param tieBreak  the tie-break rule that was applied (may be null)
-     * @param selections selections in the order they were produced
-     * @return the generated run id
+     * @param runId        identifier of the retrieval run
+     * @param queryText    the query that produced the selections
+     * @param selections   selections in the order they were ranked
+     * @param failedSlotId slot id whose load failed, or {@code null} when nothing failed
+     * @param recordedAt   timestamp of the run, supplied by the caller for determinism
      */
-    public long recordRun(String runKey, String tieBreak, List<RetrievalSelection> selections) {
-        return recordRunInternal(runKey, tieBreak, selections, STATUS_COMPLETED, null);
-    }
+    public void recordRun(
+            String runId,
+            String queryText,
+            List<RetrievalSelection> selections,
+            String failedSlotId,
+            Instant recordedAt) {
+        Objects.requireNonNull(runId, "runId");
+        Objects.requireNonNull(queryText, "queryText");
+        Objects.requireNonNull(selections, "selections");
+        Objects.requireNonNull(recordedAt, "recordedAt");
 
-    /**
-     * Records a run in which at least one slot failed to load. The run is marked
-     * degraded (not failed) and the failed slot id is stored with its reason.
-     *
-     * @param runKey         stable identifier of the retrieval run
-     * @param tieBreak       the tie-break rule that was applied (may be null)
-     * @param selections     selections that were successfully produced
-     * @param failedSlotId   the slot id that failed to load
-     * @param failureReason  human-readable failure reason
-     * @return the generated run id
-     */
-    public long recordDegradedRun(String runKey,
-                                  String tieBreak,
-                                  List<RetrievalSelection> selections,
-                                  String failedSlotId,
-                                  String failureReason) {
-        List<RetrievalSelection> all = new ArrayList<>(selections);
-        all.add(RetrievalSelection.failed(failedSlotId, failureReason));
-        String reason = "slot load failed: " + failedSlotId;
-        return recordRunInternal(runKey, tieBreak, all, STATUS_DEGRADED, reason);
-    }
+        String status = failedSlotId == null ? STATUS_COMPLETED : STATUS_DEGRADED;
+        String degradedReason = failedSlotId == null ? null : "slot load failed: " + failedSlotId;
 
-    private long recordRunInternal(String runKey,
-                                   String tieBreak,
-                                   List<RetrievalSelection> selections,
-                                   String status,
-                                   String degradedReason) {
-        try (Connection connection = dataSource.getConnection()) {
-            boolean previousAutoCommit = connection.getAutoCommit();
+        boolean previousAutoCommit;
+        try {
+            previousAutoCommit = connection.getAutoCommit();
             connection.setAutoCommit(false);
-            try {
-                long runId = insertRun(connection, runKey, status, tieBreak, degradedReason);
-                insertSelections(connection, runId, selections);
-                connection.commit();
-                return runId;
-            } catch (SQLException e) {
-                connection.rollback();
-                throw new RetrievalTelemetryException("failed to record retrieval run " + runKey, e);
-            } finally {
-                connection.setAutoCommit(previousAutoCommit);
-            }
         } catch (SQLException e) {
-            throw new RetrievalTelemetryException("failed to obtain connection for run " + runKey, e);
+            throw new RetrievalTelemetryException("cannot begin retrieval telemetry transaction", e);
         }
-    }
 
-    private long insertRun(Connection connection,
-                           String runKey,
-                           String status,
-                           String tieBreak,
-                           String degradedReason) throws SQLException {
-        String sql = "INSERT INTO retrieval_run (run_key, status, tie_break, degraded_reason) "
-                + "VALUES (?, ?, ?, ?) RETURNING id";
-        try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setString(1, runKey);
-            statement.setString(2, status);
-            statement.setString(3, tieBreak);
-            statement.setString(4, degradedReason);
-            try (ResultSet resultSet = statement.executeQuery()) {
-                if (!resultSet.next()) {
-                    throw new SQLException("insert into retrieval_run returned no id");
-                }
-                return resultSet.getLong(1);
-            }
-        }
-    }
-
-    private void insertSelections(Connection connection,
-                                  long runId,
-                                  List<RetrievalSelection> selections) throws SQLException {
-        String sql = "INSERT INTO retrieval_selection "
-                + "(run_id, slot_id, effective_weight, selected, failure_reason) "
-                + "VALUES (?, ?, ?, ?, ?)";
-        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+        try {
+            insertRun(runId, queryText, status, degradedReason, recordedAt);
+            int rank = 0;
             for (RetrievalSelection selection : selections) {
-                statement.setLong(1, runId);
-                statement.setString(2, selection.slotId());
-                statement.setDouble(3, selection.effectiveWeight());
-                statement.setBoolean(4, selection.selected());
-                statement.setString(5, selection.failureReason());
-                statement.addBatch();
+                insertSelection(runId, selection, rank++);
             }
-            statement.executeBatch();
+            if (failedSlotId != null) {
+                insertFailedSlotMarker(runId, failedSlotId, rank);
+            }
+            connection.commit();
+        } catch (SQLException e) {
+            rollbackQuietly();
+            throw new RetrievalTelemetryException("cannot record retrieval run " + runId, e);
+        } finally {
+            restoreAutoCommit(previousAutoCommit);
         }
     }
 
-    /**
-     * Returns all selections for a run, ordered by effective weight descending.
-     */
-    public List<RetrievalSelection> findSelectionsByRunId(long runId) {
-        String sql = "SELECT slot_id, effective_weight, selected, failure_reason "
-                + "FROM retrieval_selection WHERE run_id = ? "
-                + "ORDER BY effective_weight DESC, slot_id ASC";
+    /** Returns all selections for a run, ordered by effective weight descending. */
+    public List<RetrievalSelection> findByRunId(String runId) {
+        Objects.requireNonNull(runId, "runId");
         List<RetrievalSelection> result = new ArrayList<>();
-        try (Connection connection = dataSource.getConnection();
-             PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setLong(1, runId);
-            try (ResultSet resultSet = statement.executeQuery()) {
-                while (resultSet.next()) {
+        try (PreparedStatement statement = connection.prepareStatement(SELECT_BY_RUN)) {
+            statement.setString(1, runId);
+            try (ResultSet rs = statement.executeQuery()) {
+                while (rs.next()) {
                     result.add(new RetrievalSelection(
-                            resultSet.getString("slot_id"),
-                            resultSet.getDouble("effective_weight"),
-                            resultSet.getBoolean("selected"),
-                            resultSet.getString("failure_reason")));
+                            rs.getString("slot_id"),
+                            rs.getString("entity_id"),
+                            rs.getBigDecimal("effective_weight"),
+                            rs.getString("tier"),
+                            rs.getString("tie_break"),
+                            rs.getInt("rank_position"),
+                            rs.getBoolean("failed")));
                 }
             }
         } catch (SQLException e) {
-            throw new RetrievalTelemetryException("failed to read selections for run " + runId, e);
+            throw new RetrievalTelemetryException("cannot read retrieval run " + runId, e);
         }
         return result;
     }
 
     /**
-     * Purges runs older than the retention window. Selections are removed by the
-     * ON DELETE CASCADE foreign key, so newer runs keep their referential integrity.
+     * Purges runs older than the retention cutoff. Selections are removed by the
+     * {@code ON DELETE CASCADE} foreign key, so newer runs keep referential integrity.
      *
      * @return number of purged runs
      */
     public int purgeOlderThan(Instant cutoff) {
-        String sql = "DELETE FROM retrieval_run WHERE created_at < ?";
-        try (Connection connection = dataSource.getConnection();
-             PreparedStatement statement = connection.prepareStatement(sql)) {
+        Objects.requireNonNull(cutoff, "cutoff");
+        try (PreparedStatement statement = connection.prepareStatement(PURGE_OLD_RUNS)) {
             statement.setTimestamp(1, Timestamp.from(cutoff));
             return statement.executeUpdate();
         } catch (SQLException e) {
-            throw new RetrievalTelemetryException("failed to purge retrieval runs", e);
+            throw new RetrievalTelemetryException("cannot purge retrieval runs before " + cutoff, e);
         }
     }
 
-    /**
-     * Convenience overload: purge runs older than the given retention duration.
-     */
-    public int purgeOlderThan(Duration retention, Instant now) {
-        return purgeOlderThan(now.minus(retention));
+    private void insertRun(
+            String runId, String queryText, String status, String degradedReason, Instant recordedAt)
+            throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(INSERT_RUN)) {
+            statement.setString(1, runId);
+            statement.setString(2, queryText);
+            statement.setString(3, status);
+            statement.setString(4, degradedReason);
+            statement.setTimestamp(5, Timestamp.from(recordedAt));
+            statement.executeUpdate();
+        }
+    }
+
+    private void insertSelection(String runId, RetrievalSelection selection, int rank)
+            throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(INSERT_SELECTION)) {
+            statement.setString(1, runId);
+            statement.setString(2, selection.slotId());
+            statement.setString(3, selection.entityId());
+            statement.setBigDecimal(4, selection.effectiveWeight());
+            statement.setString(5, selection.tier());
+            statement.setString(6, selection.tieBreak());
+            statement.setInt(7, rank);
+            statement.setBoolean(8, selection.failed());
+            statement.executeUpdate();
+        }
+    }
+
+    private void insertFailedSlotMarker(String runId, String failedSlotId, int rank)
+            throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(INSERT_SELECTION)) {
+            statement.setString(1, runId);
+            statement.setString(2, failedSlotId);
+            statement.setString(3, failedSlotId);
+            statement.setBigDecimal(4, BigDecimal.ZERO);
+            statement.setString(5, "UNKNOWN");
+            statement.setString(6, "SLOT_LOAD_FAILED");
+            statement.setInt(7, rank);
+            statement.setBoolean(8, true);
+            statement.executeUpdate();
+        }
+    }
+
+    private void rollbackQuietly() {
+        try {
+            connection.rollback();
+        } catch (SQLException ignored) {
+            // The original failure is the one worth reporting.
+        }
+    }
+
+    private void restoreAutoCommit(boolean previousAutoCommit) {
+        try {
+            connection.setAutoCommit(previousAutoCommit);
+        } catch (SQLException ignored) {
+            // Connection state restoration must not mask a successful commit.
+        }
     }
 }

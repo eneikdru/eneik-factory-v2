@@ -1,26 +1,29 @@
 package com.eneik.factory.retrieval;
 
-/**
- * One stored retrieval selection: a slot id, its effective weight, whether it
- * was selected, and (for failed slots) the failure reason.
- */
+import java.math.BigDecimal;
+import java.util.Objects;
+
+/** One stored retrieval decision: which slot was selected, at what weight, and why. */
 public record RetrievalSelection(
         String slotId,
-        double effectiveWeight,
-        boolean selected,
-        String failureReason) {
+        String entityId,
+        BigDecimal effectiveWeight,
+        String tier,
+        String tieBreak,
+        int rankPosition,
+        boolean failed) {
 
     public RetrievalSelection {
-        if (slotId == null || slotId.isBlank()) {
-            throw new IllegalArgumentException("slotId must not be blank");
+        Objects.requireNonNull(slotId, "slotId");
+        Objects.requireNonNull(entityId, "entityId");
+        Objects.requireNonNull(effectiveWeight, "effectiveWeight");
+        Objects.requireNonNull(tier, "tier");
+        Objects.requireNonNull(tieBreak, "tieBreak");
+        if (effectiveWeight.signum() < 0) {
+            throw new IllegalArgumentException("effectiveWeight must not be negative");
         }
-    }
-
-    public static RetrievalSelection selected(String slotId, double effectiveWeight) {
-        return new RetrievalSelection(slotId, effectiveWeight, true, null);
-    }
-
-    public static RetrievalSelection failed(String slotId, String failureReason) {
-        return new RetrievalSelection(slotId, 0.0d, false, failureReason);
+        if (rankPosition < 0) {
+            throw new IllegalArgumentException("rankPosition must not be negative");
+        }
     }
 }
