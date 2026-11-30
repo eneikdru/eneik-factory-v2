@@ -71,10 +71,21 @@ class WeightModelLoaderTest {
     @Test
     void baseAboveMaximumFailsNamingEntityCodeOnly() {
         Map<String, BigDecimal[]> tiers = canonicalTiers();
-        tiers.put("T1", new BigDecimal[] { new BigDecimal("1.0"), new BigDecimal("1.5") });
+        tiers.put("T1", new BigDecimal[] { new BigDecimal("2.0"), new BigDecimal("1.5") });
         Map<String, String> entities = entities();
         entities.put("BROKEN", "T1");
-        WeightModelLoader.WeightModel model = WeightModelLoader.load(tiers, entities);
-        assertEquals(0, model.entity("BROKEN").baseWeight().compareTo(new BigDecimal("1.0")));
+        WeightModelException ex = assertThrows(WeightModelException.class,
+                () -> WeightModelLoader.load(tiers, entities));
+        assertEquals("T1", ex.subjectCode());
+        assertTrue(ex.getMessage().contains("T1"));
+    }
+
+    @Test
+    void entityBaseWeightNeverExceedsItsOwnMaximum() {
+        WeightModelLoader.WeightModel model = WeightModelLoader.load(canonicalTiers(), entities());
+        for (EntityWeight entity : model.entities().values()) {
+            assertTrue(entity.baseWeight().compareTo(entity.maxWeight()) <= 0,
+                    "entity " + entity.entityCode() + " has base weight above its maximum");
+        }
     }
 }
