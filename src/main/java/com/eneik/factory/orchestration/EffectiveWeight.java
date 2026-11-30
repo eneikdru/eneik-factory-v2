@@ -1,54 +1,52 @@
 package com.eneik.factory.orchestration;
 
 /**
- * The single shared effective_weight function.
+ * The single shared effective_weight function. No second weighting formula may exist.
  *
- * <p>Every candidate-selection path in the codebase must call this class.
- * A second formula anywhere else is a defect: it would let two orderings
- * disagree about the same candidate set.</p>
- *
- * <p>Tier ceilings are hard caps: T3 base 5.0 capped at 8.0, T2 base 2.5
- * capped at 4.0, T1 base 1.0 capped at 1.5.</p>
+ * <p>T3: base 5.0, ceiling 8.0. T2: base 2.5, ceiling 4.0. T1: base 1.0, hard ceiling 1.5.</p>
  */
 public final class EffectiveWeight {
 
-    public enum Tier {
-        T1(1.0, 1.5),
-        T2(2.5, 4.0),
-        T3(5.0, 8.0);
-
-        private final double base;
-        private final double ceiling;
-
-        Tier(double base, double ceiling) {
-            this.base = base;
-            this.ceiling = ceiling;
-        }
-
-        public double getBase() {
-            return base;
-        }
-
-        public double getCeiling() {
-            return ceiling;
-        }
-    }
+    public static final double T3_BASE = 5.0;
+    public static final double T3_CEILING = 8.0;
+    public static final double T2_BASE = 2.5;
+    public static final double T2_CEILING = 4.0;
+    public static final double T1_BASE = 1.0;
+    public static final double T1_CEILING = 1.5;
 
     private EffectiveWeight() {
     }
 
     /**
-     * Computes the effective weight of a candidate.
+     * Computes the effective weight for a tier and a raw score.
      *
-     * @param tier          the entity tier
-     * @param qualityFactor non-negative multiplier applied to the tier base
-     * @return the effective weight, never above the tier ceiling
+     * @param tier one of T1, T2, T3 (case-insensitive)
+     * @param rawScore non-negative raw score
+     * @return base weight plus the raw score, clamped to the tier ceiling
      */
-    public static double of(Tier tier, double qualityFactor) {
-        if (qualityFactor < 0.0) {
-            throw new IllegalArgumentException("qualityFactor must be >= 0");
+    public static double of(String tier, double rawScore) {
+        if (rawScore < 0.0) {
+            throw new IllegalArgumentException("rawScore must be >= 0");
         }
-        double raw = tier.getBase() * qualityFactor;
-        return Math.min(raw, tier.getCeiling());
+        String normalized = tier == null ? "" : tier.trim().toUpperCase();
+        double base;
+        double ceiling;
+        switch (normalized) {
+            case "T3":
+                base = T3_BASE;
+                ceiling = T3_CEILING;
+                break;
+            case "T2":
+                base = T2_BASE;
+                ceiling = T2_CEILING;
+                break;
+            case "T1":
+                base = T1_BASE;
+                ceiling = T1_CEILING;
+                break;
+            default:
+                throw new IllegalArgumentException("Unknown tier: " + tier);
+        }
+        return Math.min(base + rawScore, ceiling);
     }
 }
