@@ -2,21 +2,18 @@ package com.eneik.factory.weights;
 
 /**
  * Raised when a request names a tier that does not exist.
- *
- * <p>Contract: this maps to a 400-range client error at the API boundary. It is
- * deliberately not a 500 — an unknown tier is a malformed request, not a
- * server fault.</p>
+ * Maps to a 400-range contract-conformant error at the API boundary.
  */
 public class UnknownTierException extends RuntimeException {
 
-    private final String requestedTier;
+    private final String tierCode;
 
-    public UnknownTierException(String requestedTier) {
-        super("Unknown tier: " + requestedTier);
-        this.requestedTier = requestedTier;
+    public UnknownTierException(String tierCode) {
+        super("Unknown tier: " + tierCode);
+        this.tierCode = tierCode;
     }
 
-    public String requestedTier() {
-        return requestedTier;
+    public String tierCode() {
+        return tierCode;
     }
 }

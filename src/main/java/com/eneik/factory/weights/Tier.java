@@ -1,50 +1,42 @@
 package com.eneik.factory.weights;
 
 /**
- * The three-tier weight hierarchy.
+ * The three weight tiers of the production system.
  *
- * <p>Rigid designator (BARCAN-TAG-02): each constant fixes one meaning for the
- * whole system. T3 (modern entities) outranks T2 (transitional) which outranks
- * T1 (classical floor). Base weights and hard ceilings are part of the
- * contract and must not be redefined elsewhere.</p>
+ * <p>Rigid designators (BARCAN-TAG-02): the code string is the stable
+ * external identifier and must not be renamed without versioning the
+ * API contract.
  */
 public enum Tier {
 
-    T1(1.0d, 1.5d),
-    T2(2.5d, 4.0d),
-    T3(5.0d, 8.0d);
+    T1("T1"),
+    T2("T2"),
+    T3("T3");
 
-    private final double baseWeight;
-    private final double ceiling;
+    private final String code;
 
-    Tier(double baseWeight, double ceiling) {
-        this.baseWeight = baseWeight;
-        this.ceiling = ceiling;
+    Tier(String code) {
+        this.code = code;
     }
 
-    public double baseWeight() {
-        return baseWeight;
-    }
-
-    public double ceiling() {
-        return ceiling;
+    public String code() {
+        return code;
     }
 
     /**
-     * Resolves a tier from its wire name. Case-insensitive on input, but the
-     * canonical name is the enum constant name.
+     * Resolves a tier by its external code.
      *
-     * @throws UnknownTierException when the name does not designate a tier
+     * @throws UnknownTierException if the code does not designate a known tier
      */
-    public static Tier fromWireName(String wireName) {
-        if (wireName == null || wireName.isBlank()) {
-            throw new UnknownTierException(String.valueOf(wireName));
+    public static Tier fromCode(String code) {
+        if (code == null) {
+            throw new UnknownTierException(null);
         }
         for (Tier tier : values()) {
-            if (tier.name().equalsIgnoreCase(wireName.trim())) {
+            if (tier.code.equals(code)) {
                 return tier;
             }
         }
-        throw new UnknownTierException(wireName);
+        throw new UnknownTierException(code);
     }
 }
