@@ -1,5 +1,7 @@
 name: CI
 
+# Entity leak guard runs as a blocking SAST-style gate (BARCAN-TAG-07).
+
 on:
   pull_request:
     types: [opened, synchronize, reopened]

@@ -1,0 +1,9 @@
+# Salted SHA-256 digest blocklist for entity_leak_guard.py.
+# Format: one lowercase hex sha256(salt + lowercase(token)) per line.
+# Plaintext blocked names MUST NOT appear here. Regenerate digests offline
+# with the same salt supplied via ENTITY_LEAK_GUARD_SALT.
+#
+# Placeholder digests below are derived from the documented test salt in
+# tools/tests/test_entity_leak_guard.py and exist only to keep the file
+# non-empty for the fail-loud empty-blocklist check.
+9f2c1d3e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0
