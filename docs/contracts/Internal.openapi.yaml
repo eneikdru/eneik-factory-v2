@@ -1,0 +1,239 @@
+openapi: 3.0.3
+info:
+  title: Eneik Factory Internal Read API
+  version: 1.0.0
+  description: >
+    Internal read contract for the effective-weights read model. This document is
+    the single source of truth shared by the backend (BARCAN-TAG-02) and the
+    operator UI (BARCAN-TAG-11) so both sides build against one shape instead of
+    negotiating during implementation.
+
+    All entity identifiers are coded (ENT-001..ENT-086) and all slots are coded
+    (SLOT-00..SLOT-12). No field in this contract requires knowledge of a real
+    entity name; consumers must never resolve codes to real names.
+
+    Versioning rule: any breaking change (removing/renaming a field, changing a
+    type, changing a status code) MUST be published under a new versioned path
+    (e.g. /internal/v2/weights) rather than edited in place. Additive, optional
+    fields may be introduced within the current version.
+  contact:
+    name: Eneik Factory Platform
+  license:
+    name: Proprietary
+servers:
+  - url: /
+    description: Same-origin internal API
+paths:
+  /internal/weights:
+    get:
+      operationId: listWeightsByTier
+      summary: List effective weights for a tier
+      description: >
+        Returns the effective-weight read model for every coded entity in the
+        requested tier. Each item carries the coded entity id, slot, tier, base
+        weight, max weight and effective weight.
+      parameters:
+        - name: tier
+          in: query
+          required: true
+          description: >-
+            Weight tier to read. T1 = classical floor (base 1.0, hard cap 1.5),
+            T2 = transitional layer (base 2.5, cap 4.0), T3 = modern entities
+            (base 5.0, cap 8.0).
+          schema:
+            $ref: '#/components/schemas/Tier'
+        - name: multiplier
+          in: query
+          required: false
+          description: >-
+            Optional calibration multiplier applied to base weight before
+            clamping to max weight. Must be a finite number greater than 0.
+          schema:
+            type: number
+            format: double
+            minimum: 0
+            exclusiveMinimum: true
+            default: 1.0
+      responses:
+        '200':
+          description: Effective weights for the requested tier.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WeightListResponse'
+        '400':
+          description: >-
+            Invalid multiplier (non-numeric, non-finite, zero or negative).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: INVALID_MULTIPLIER
+                message: "multiplier must be a finite number greater than 0"
+        '404':
+          description: Unknown tier.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: UNKNOWN_TIER
+                message: "unknown tier: T9"
+        '503':
+          description: Datastore unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: DATASTORE_UNAVAILABLE
+                message: "weight read model datastore is unavailable"
+  /internal/weights/{entityId}:
+    get:
+      operationId: getWeightByEntityId
+      summary: Get effective weight for a single coded entity
+      description: >
+        Returns the effective-weight read model for one coded entity. The path
+        parameter is the coded entity id (ENT-xxx), never a real entity name.
+      parameters:
+        - name: entityId
+          in: path
+          required: true
+          description: Coded entity identifier (ENT-001..ENT-086).
+          schema:
+            type: string
+            pattern: '^ENT-[0-9]{3}$'
+        - name: multiplier
+          in: query
+          required: false
+          description: >-
+            Optional calibration multiplier applied to base weight before
+            clamping to max weight. Must be a finite number greater than 0.
+          schema:
+            type: number
+            format: double
+            minimum: 0
+            exclusiveMinimum: true
+            default: 1.0
+      responses:
+        '200':
+          description: Effective weight for the requested coded entity.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WeightView'
+        '400':
+          description: >-
+            Invalid multiplier (non-numeric, non-finite, zero or negative).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: INVALID_MULTIPLIER
+                message: "multiplier must be a finite number greater than 0"
+        '404':
+          description: Unknown coded entity id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: UNKNOWN_ENTITY
+                message: "unknown entity: ENT-999"
+        '503':
+          description: Datastore unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: DATASTORE_UNAVAILABLE
+                message: "weight read model datastore is unavailable"
+components:
+  schemas:
+    Tier:
+      type: string
+      description: Weight tier code.
+      enum:
+        - T1
+        - T2
+        - T3
+    WeightView:
+      type: object
+      description: >
+        Effective-weight read model for a single coded entity. All identifiers
+        are coded; no real entity name is exposed.
+      required:
+        - entityId
+        - slot
+        - tier
+        - baseWeight
+        - maxWeight
+        - effectiveWeight
+      additionalProperties: false
+      properties:
+        entityId:
+          type: string
+          description: Coded entity identifier (ENT-001..ENT-086).
+          pattern: '^ENT-[0-9]{3}$'
+          example: ENT-001
+        slot:
+          type: string
+          description: Coded ontology slot (SLOT-00..SLOT-12).
+          pattern: '^SLOT-[0-9]{2}$'
+          example: SLOT-00
+        tier:
+          $ref: '#/components/schemas/Tier'
+        baseWeight:
+          type: number
+          format: double
+          description: Base weight for the tier before calibration.
+          example: 5.0
+        maxWeight:
+          type: number
+          format: double
+          description: Hard ceiling for the tier.
+          example: 8.0
+        effectiveWeight:
+          type: number
+          format: double
+          description: >-
+            Calibrated weight after applying the multiplier and clamping to
+            maxWeight. Always within [0, maxWeight].
+          example: 5.0
+    WeightListResponse:
+      type: object
+      description: List of effective-weight read models for a tier.
+      required:
+        - tier
+        - items
+      additionalProperties: false
+      properties:
+        tier:
+          $ref: '#/components/schemas/Tier'
+        items:
+          type: array
+          description: Effective-weight read models for the requested tier.
+          items:
+            $ref: '#/components/schemas/WeightView'
+    ErrorResponse:
+      type: object
+      description: Machine-readable error envelope.
+      required:
+        - code
+        - message
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable error code.
+          enum:
+            - UNKNOWN_TIER
+            - INVALID_MULTIPLIER
+            - DATASTORE_UNAVAILABLE
+            - UNKNOWN_ENTITY
+        message:
+          type: string
+          description: Human-readable error message (never contains real entity names).
