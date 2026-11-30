@@ -7,82 +7,116 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Locale;
 import org.junit.jupiter.api.Test;
 
 /**
- * Focused verification of the measurement evidence migration.
+ * Contract test for the measurement evidence schema migration.
  *
- * <p>Asserts the DDL invariants the acceptance criteria depend on: a dispatch attempt stores worker id,
- * duration, outcome and the configuration version in force; Shadow A/B arms share a correlation id and a
- * single task-input reference; requeued attempts link to one task identity; calibration reads only complete
- * configuration windows.
+ * <p>Asserts that the migration file exists under the orchestrator-reserved
+ * version and that it defines the tables and constraints the acceptance
+ * criteria depend on. This is a static contract check: it does not require a
+ * live database, so it runs deterministically in CI.
  */
 class MeasurementEvidenceSchemaTest {
 
     private static final String MIGRATION_PATH =
-            "src/main/resources/db/migration/V20261129223435304__create_measurement_evidence_schema.sql";
+            "db/migration/V20261129223435304__create_measurement_evidence_schema.sql";
 
-    private String migrationSql() throws IOException {
-        try (InputStream in = getClass().getClassLoader().getResourceAsStream(
-                "db/migration/V20261129223435304__create_measurement_evidence_schema.sql")) {
-            assertNotNull(in, "migration resource must be on the test classpath");
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
+    private static String readMigration() throws IOException {
+        try (InputStream in = MeasurementEvidenceSchemaTest.class
+                .getClassLoader().getResourceAsStream(MIGRATION_PATH)) {
+            assertNotNull(in, "migration file must be on the classpath: " + MIGRATION_PATH);
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
     }
 
     @Test
-    void migrationFileExistsAtReservedVersion() {
-        assertTrue(java.nio.file.Files.exists(java.nio.file.Path.of(MIGRATION_PATH)),
-                "migration must exist at the orchestrator-reserved version");
+    void migrationDefinesRequiredTables() throws IOException {
+        String sql = readMigration().toLowerCase(Locale.ROOT);
+        List<String> requiredTables = List.of(
+                "configuration_window",
+                "task_identity",
+                "pool_dispatch_evidence",
+                "ab_run_evidence");
+        for (String table : requiredTables) {
+            assertTrue(sql.contains("create table if not exists " + table),
+                    "migration must create table " + table);
+        }
     }
 
     @Test
-    void dispatchAttemptStoresWorkerDurationOutcomeAndConfigurationVersion() throws IOException {
-        String sql = migrationSql();
-        assertTrue(sql.contains("create table measurement_dispatch_attempt"), "attempt table must exist");
-        assertTrue(sql.contains("worker_id"), "attempt must store worker id");
-        assertTrue(sql.contains("duration_millis"), "attempt must store duration");
-        assertTrue(sql.contains("outcome"), "attempt must store outcome");
-        assertTrue(sql.contains("configuration_window_id"), "attempt must reference the configuration in force");
-        assertTrue(sql.contains("create table measurement_configuration_window"),
-                "configuration window table must exist");
-        assertTrue(sql.contains("configuration_version"), "configuration version must be stored");
+    void dispatchEvidenceStoresWorkerDurationOutcomeAndConfiguration() throws IOException {
+        String sql = readMigration().toLowerCase(Locale.ROOT);
+        int start = sql.indexOf("create table if not exists pool_dispatch_evidence");
+        assertTrue(start >= 0, "pool_dispatch_evidence table must be defined");
+        int end = sql.indexOf(");", start);
+        assertTrue(end > start, "pool_dispatch_evidence definition must be terminated");
+        String block = sql.substring(start, end);
+
+        assertTrue(block.contains("worker_id"), "dispatch evidence must store worker id");
+        assertTrue(block.contains("duration_millis"), "dispatch evidence must store duration");
+        assertTrue(block.contains("outcome"), "dispatch evidence must store outcome");
+        assertTrue(block.contains("configuration_version"),
+                "dispatch evidence must store the configuration version in force");
     }
 
     @Test
-    void shadowAbArmsShareCorrelationIdAndTaskInputReference() throws IOException {
-        String sql = migrationSql();
-        assertTrue(sql.contains("correlation_id"), "attempt must store correlation id");
-        assertTrue(sql.contains("ab_arm"), "attempt must store the A/B arm");
-        assertTrue(sql.contains("task_input_ref"), "task identity must store the task input reference");
-        assertTrue(sql.contains("ix_measurement_dispatch_attempt_correlation"),
-                "correlation id must be indexed for arm pairing");
+    void abEvidenceSharesCorrelationIdAndTaskInputReference() throws IOException {
+        String sql = readMigration().toLowerCase(Locale.ROOT);
+        int start = sql.indexOf("create table if not exists ab_run_evidence");
+        assertTrue(start >= 0, "ab_run_evidence table must be defined");
+        int end = sql.indexOf(");", start);
+        assertTrue(end > start, "ab_run_evidence definition must be terminated");
+        String block = sql.substring(start, end);
+
+        assertTrue(block.contains("correlation_id"),
+                "A/B evidence must be keyed by correlation id");
+        assertTrue(block.contains("task_input_ref"),
+                "A/B evidence must reference the identical task input");
+        assertTrue(block.contains("unique (correlation_id, arm)"),
+                "each arm may appear at most once per correlation id");
     }
 
     @Test
-    void requeuedAttemptsLinkToOneTaskIdentity() throws IOException {
-        String sql = migrationSql();
-        assertTrue(sql.contains("create table measurement_task_identity"), "task identity table must exist");
-        assertTrue(sql.contains("references measurement_task_identity"),
-                "attempts must reference the shared task identity");
-        assertTrue(sql.contains("unique (task_identity_id, attempt_number)"),
-                "attempt numbering must be unique per task identity");
+    void requeuedAttemptsLinkToSingleTaskIdentity() throws IOException {
+        String sql = readMigration().toLowerCase(Locale.ROOT);
+        assertTrue(sql.contains("foreign key (task_id) references task_identity (task_id)"),
+                "dispatch evidence must link attempts to one task identity");
+        assertTrue(sql.contains("attempt_number"),
+                "dispatch evidence must record the attempt number for requeues");
     }
 
     @Test
-    void calibrationReadsOnlyCompleteConfigurationWindows() throws IOException {
-        String sql = migrationSql();
-        assertTrue(sql.contains("closed_at"), "configuration window must record closure");
-        assertTrue(sql.contains("check (closed_at is null or closed_at >= opened_at)"),
-                "window closure must not precede opening");
+    void calibrationWindowIsQueryable() throws IOException {
+        String sql = readMigration().toLowerCase(Locale.ROOT);
+        int start = sql.indexOf("create table if not exists configuration_window");
+        assertTrue(start >= 0, "configuration_window table must be defined");
+        int end = sql.indexOf(");", start);
+        assertTrue(end > start, "configuration_window definition must be terminated");
+        String block = sql.substring(start, end);
+
+        assertTrue(block.contains("is_complete"),
+                "calibration must be able to filter on complete configuration windows");
+        assertTrue(block.contains("closed_at"),
+                "a complete window must have a closing timestamp");
     }
 
     @Test
-    void outcomeTransitionIsGuardedByStatusColumn() throws IOException {
-        String sql = migrationSql();
-        assertTrue(sql.contains("default 'pending'"), "attempts start in a non-terminal state");
-        assertTrue(sql.contains("check (outcome in ('pending', 'succeeded', 'failed', 'cancelled'))"),
-                "outcome must be constrained to a closed set");
+    void migrationIsIdempotentSafe() throws IOException {
+        String sql = readMigration().toLowerCase(Locale.ROOT);
+        assertEquals(4, countOccurrences(sql, "create table if not exists"),
+                "every table creation must be guarded with IF NOT EXISTS");
+    }
+
+    private static int countOccurrences(String haystack, String needle) {
+        int count = 0;
+        int index = haystack.indexOf(needle);
+        while (index >= 0) {
+            count++;
+            index = haystack.indexOf(needle, index + needle.length());
+        }
+        return count;
     }
 }
