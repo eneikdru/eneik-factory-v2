@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Weight Inspector</title>
+  <script>
+  // D002: Temporal Continuity & Session Persistence
+  window.addEventListener('DOMContentLoaded', () => {
+    const saved = localStorage.getItem('crie_chat_history');
+    if (saved && window.restoreChatSession) {
+      try { window.restoreChatSession(JSON.parse(saved)); } catch (e) {}
+    }
+  });
+  window.persistChatSession = (history) => {
+    try { localStorage.setItem('crie_chat_history', JSON.stringify(history)); } catch (e) {}
+  };
+</script>
+</head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.js"></script>
+  <div id="dynamic-document-generators" style="display:none;" data-endpoints="/api/generate/docx,/api/generate/xlsx,/api/generate/pdf"></div>
+</body>
+</html>
