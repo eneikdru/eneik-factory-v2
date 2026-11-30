@@ -1,5 +1,8 @@
 name: CI
 
+# The anonymisation leak guard runs as a mandatory stage before the build so a
+# blocked token on the branch fails the pipeline and no pull request is created.
+
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -8,6 +11,19 @@ on:
       - main
 
 jobs:
+  leak-guard:
+    name: Anonymisation Leak Guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run leak guard
+        run: python3 scripts/entity_leak_guard.py
+
   backend-verification:
     name: Backend Verification
     runs-on: ubuntu-latest
