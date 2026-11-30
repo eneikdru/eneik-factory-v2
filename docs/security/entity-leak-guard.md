@@ -1,46 +1,56 @@
-# Blind SHA-256 Entity Leak Guard
+# Entity Leak Guard
 
-## Purpose
+The entity leak guard is a blind SHA-256 scanner. It compares the SHA-256
+digest of every token in the scanned artefacts against a list of blocked
+digests, and reports only the file path, line number and hash prefix of any
+match. The guard never holds, prints or logs a plaintext blocked name.
 
-Prevent real entity names from leaking into code, prompts, logs, or context.
-The guard is *blind*: it stores only salted SHA-256 digests of blocked names,
-so the guard itself cannot become the leak.
+## Why blind
 
-## Usage
+A guard that prints the name it found becomes a second leak: the report, the
+CI log and the developer's terminal all become copies of the secret. Hashing
+the blocked names up front and hashing each scanned token means the guard's
+own source, stdout and log output contain hashes and file references only.
 
-```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/entity_leak_guard.py src docs
-```
+## Surfaces
 
-Exit codes:
+One implementation covers every surface. Surfaces are configuration, not code
+paths:
+
+| Surface | Default path |
+| --- | --- |
+| code | `src/` |
+| scripts | `scripts/` |
+| prompts | `prompts/` |
+| logs | `logs/` |
+| context | `context/` |
+| context-bundles | `context_bundles/` |
+| docs | `docs/` |
+
+Adding a surface is a `--surface NAME=PATH` argument or an entry in
+`DEFAULT_SURFACES`; it is never a new scanner.
+
+## Blocked hash file
+
+`docs/factory-2.0/blocked_hashes.json` is a JSON array of 64-character
+SHA-256 hex digests, or an object with a top-level `hashes` array. Any entry
+that is not a hex digest is rejected and the guard fails closed (exit 2)
+rather than silently skipping it.
+
+## Exit codes
 
 | Code | Meaning |
-|------|---------|
-| 0 | Clean scan; prints `scanned N artifact(s), 0 leaks`. |
-| 1 | At least one blocked digest matched; prints `LEAK <path>:<line> digest=<sha256>`. |
-| 2 | Configuration or target error (missing salt, missing target, plaintext blocklist entry). |
-
-## Adding a blocked name
-
-Never commit the plaintext. Hash it locally and append the digest:
-
-```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/hash_entity_name.py "Some Name"
-```
-
-Paste the resulting 64-character hex digest into
-`tools/entity_leak_blocklist.json` under `digests`.
-
-## Salt handling
-
-The salt is a secret and is supplied via the `ENTITY_LEAK_GUARD_SALT`
-environment variable (or `--salt`). It is never committed. Without a salt the
-guard fails loudly with exit code 2 rather than silently passing.
+| --- | --- |
+| 0 | clean tree, no blocked hash found |
+| 1 | at least one blocked hash found |
+| 2 | configuration or IO error (fail closed) |
 
 ## Verification
 
-```bash
-python -m pytest tools/test_entity_leak_guard.py -q
 ```
+python -m unittest scripts.test_entity_leak_guard -v
+python scripts/entity_leak_guard.py --root .
+```
+
+The first command proves detection of an injected blocked hash token and
+clean-tree behaviour. The second is the gate command wired into CI.
