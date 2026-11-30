@@ -1,0 +1,7 @@
+com/eneik/factory/weights/WeightReadRepository.class
+com/eneik/factory/weights/WeightReadModelService.class
+com/eneik/factory/weights/InMemoryWeightReadRepository.class
+com/eneik/factory/weights/TierWeightView.class
+com/eneik/factory/weights/WeightedEntityRow.class
+com/eneik/factory/weights/UnknownTierException.class
+com/eneik/factory/weights/WeightTier.class

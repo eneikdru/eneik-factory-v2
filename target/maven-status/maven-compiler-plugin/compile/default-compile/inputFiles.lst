@@ -1,0 +1,7 @@
+/workspace/src/main/java/com/eneik/factory/weights/InMemoryWeightReadRepository.java
+/workspace/src/main/java/com/eneik/factory/weights/TierWeightView.java
+/workspace/src/main/java/com/eneik/factory/weights/UnknownTierException.java
+/workspace/src/main/java/com/eneik/factory/weights/WeightReadModelService.java
+/workspace/src/main/java/com/eneik/factory/weights/WeightReadRepository.java
+/workspace/src/main/java/com/eneik/factory/weights/WeightTier.java
+/workspace/src/main/java/com/eneik/factory/weights/WeightedEntityRow.java
