@@ -1,0 +1,49 @@
+{
+  "epics": [
+    {
+      "existingEpicId": null,
+      "title": "Recovery data schema delivered on main",
+      "jtbd": "When a production run fails and its recovery path needs persisted recovery state, I want the recovery data schema change actually present on main, so that failed work can be recovered instead of silently lost.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complicated",
+      "sixSigmaMetric": "Zero failed tasks whose planned change is absent from main; recovery schema present on main and verified by a passing migration/round-trip test in CI.",
+      "tocConstraintRef": "Missing change on main is the bottleneck: no downstream recovery behaviour can exist until the schema change is merged.",
+      "sourceIndex": 0,
+      "requirements": [
+        "R1: The recovery data schema change that the failed 'Recovery Data Schema' task was planned to deliver must exist as committed code on main, not as a reopened task or a restated goal.",
+        "R2: The change must patch the existing persistence layer in place, reusing the already-existing data model, API and UI rather than introducing a new schema, API contract or UI slice.",
+        "R3: The delivered schema must support persisting and reading back recovery state for a failed run, including the identity of the failed unit and its recovery status.",
+        "R4: Applying the change to a database that already contains pre-existing data must be safe and idempotent, with no data loss for existing rows.",
+        "R5: The change must be verifiable by an automated test that exercises the recovery-state write and read path against the real persistence layer.",
+        "R6: The delivered change must be merged to main with merge evidence (a merged pull request), closing the gap left by the failed task."
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Patch existing persistence layer with the recovery data schema",
+          "roleTag": "BARCAN-TAG-08",
+          "jtbd": "When implementing the missing recovery data schema for this epic, I want to patch the existing storage layer in place, so that the recovery state can be persisted and read back on main without inventing a new data model.",
+          "acceptanceCriteria": "Given the existing persistence layer and its current schema, When the recovery schema patch is applied, Then recovery state (failed unit identity and recovery status) can be written and read back through the existing storage abstraction.\nGiven a database already populated with pre-existing rows, When the schema change is applied, Then existing rows are preserved and the change is idempotent on re-application.\nGiven the patch is committed, When the change is inspected, Then it modifies existing persistence code only and introduces no new API contract or UI surface.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Schema change absent from main blocks all recovery behaviour.",
+          "sixSigmaMetric": "Recovery-state write/read round-trip succeeds in 100% of test runs; zero pre-existing rows lost on migration.",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R2", "R3", "R4", "R6"]
+        },
+        {
+          "title": "Verify recovery schema persistence and merge evidence",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When verifying the recovery data schema for this epic, I want automated coverage of the persistence path and confirmation of merge evidence, so that the epic's outcome of a recovery schema actually present on main is proven rather than assumed.",
+          "acceptanceCriteria": "Given the patched persistence layer, When the unit tests for recovery-state mapping run, Then they assert correct serialization and status transitions for a failed unit.\nGiven a real database instance, When the integration test applies the schema change and performs a write/read cycle, Then the recovery state is returned intact and pre-existing data is unaffected.\nGiven the change is proposed, When the pull request is checked, Then it is merged to main and the merge evidence is recorded, with no E2E layer required because this epic introduces no user-facing journey.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Unverified schema change risks a second silent absence on main.",
+          "sixSigmaMetric": "Test suite covers 100% of recovery-state persistence branches; merge evidence present for the delivered change.",
+          "hasUi": false,
+          "requirementRefs": ["R5", "R6"]
+        }
+      ]
+    }
+  ]
+}
