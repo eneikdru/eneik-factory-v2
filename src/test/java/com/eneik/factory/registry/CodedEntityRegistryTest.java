@@ -51,14 +51,17 @@ class CodedEntityRegistryTest {
     void concurrentReadsReturnIdenticalImmutableResults() throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(4);
         try {
-            List<Callable<CodedEntity>> tasks = new ArrayList<>();
+            List<Callable<EntityResolution>> tasks = new ArrayList<>();
             for (int i = 0; i < 8; i++) {
-                tasks.add(() -> registry.resolve("ENT-042").entity().orElseThrow());
+                tasks.add(() -> registry.resolve("ENT-042"));
             }
-            List<Future<CodedEntity>> futures = pool.invokeAll(tasks);
-            CodedEntity first = futures.get(0).get();
-            for (Future<CodedEntity> future : futures) {
-                assertEquals(first, future.get());
+            List<Future<EntityResolution>> futures = pool.invokeAll(tasks);
+            EntityResolution first = futures.get(0).get();
+            assertTrue(first.isFound());
+            for (Future<EntityResolution> future : futures) {
+                EntityResolution resolution = future.get();
+                assertTrue(resolution.isFound());
+                assertEquals(first, resolution);
             }
         } finally {
             pool.shutdownNow();
