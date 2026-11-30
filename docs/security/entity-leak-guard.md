@@ -1,46 +1,57 @@
-# Blind SHA-256 Entity Leak Guard
+# Entity Leak Guard (blind SHA-256)
 
-## Purpose
+The entity leak guard (`scripts/entity_leak_guard.py`) scans repository
+artifacts for blocked entity names without ever storing those names in
+plaintext. It is the enforcement mechanism behind the anonymisation promise of
+Factory 2.0: entities are referenced only by opaque codes (`ENT-001`..`ENT-086`)
+and the guard itself cannot become the leak.
 
-Prevent real entity names from leaking into code, prompts, logs, or context.
-The guard is *blind*: it stores only salted SHA-256 digests of blocked names,
-so the guard itself cannot become the leak.
+## Design
+
+- **Digest-only blocklist.** `docs/factory-2.0/blocked_hashes.json` maps a
+  salted SHA-256 digest to an opaque label. The guard rejects any blocklist key
+  that is not a 64-character lowercase hex digest, so a plaintext name cannot be
+  smuggled in.
+- **Blind comparison.** The scanner tokenises each scanned line and hashes each
+  candidate token with the same salt. Only digests are compared; the guard never
+  materialises a blocked name.
+- **Fail loud.** A missing scan target, unreadable file, or malformed blocklist
+  is a configuration error (exit code `2`), never a silent pass.
 
 ## Usage
 
 ```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/entity_leak_guard.py src docs
+python3 scripts/entity_leak_guard.py .
+python3 scripts/entity_leak_guard.py src/main --blocklist docs/factory-2.0/blocked_hashes.json
 ```
 
 Exit codes:
 
 | Code | Meaning |
 |------|---------|
-| 0 | Clean scan; prints `scanned N artifact(s), 0 leaks`. |
-| 1 | At least one blocked digest matched; prints `LEAK <path>:<line> digest=<sha256>`. |
-| 2 | Configuration or target error (missing salt, missing target, plaintext blocklist entry). |
+| `0`  | Scan completed, no blocked entity found. Prints a scanned-artifact summary. |
+| `1`  | At least one blocked entity found. Reports `path:line` and the opaque label. |
+| `2`  | Configuration error (missing target, bad blocklist, unreadable file). |
 
-## Adding a blocked name
+## Salt
 
-Never commit the plaintext. Hash it locally and append the digest:
+The salt is not a secret; it only prevents trivial rainbow-table reversal of the
+digest blocklist. It is resolved from `--salt`, then `ENTITY_LEAK_GUARD_SALT`,
+and finally a built-in deterministic default so that digests are stable across
+runs and CI.
 
-```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/hash_entity_name.py "Some Name"
-```
+## Adding a blocked entity
 
-Paste the resulting 64-character hex digest into
-`tools/entity_leak_blocklist.json` under `digests`.
-
-## Salt handling
-
-The salt is a secret and is supplied via the `ENTITY_LEAK_GUARD_SALT`
-environment variable (or `--salt`). It is never committed. Without a salt the
-guard fails loudly with exit code 2 rather than silently passing.
-
-## Verification
+Compute the digest with the same salt and add it to the `blocked` map with an
+opaque label:
 
 ```bash
-python -m pytest tools/test_entity_leak_guard.py -q
+python3 - <<'PY'
+import hashlib
+salt = "eneik-entity-leak-guard-v1"
+name = "<blocked-name>"
+print(hashlib.sha256((salt + name).encode()).hexdigest())
+PY
 ```
+
+Never commit the plaintext name.

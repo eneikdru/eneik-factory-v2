@@ -1,4 +1,5 @@
 {
-  "_comment": "Blind leak guard registry. Entries are SHA-256 hex digests of blocked names only. Never add a plaintext name here: the guard rejects any entry that is not a 64-character hex digest.",
-  "blocked_hashes": []
+  "_comment": "Blind entity leak blocklist. Keys are salted SHA-256 digests of blocked entity names; values are opaque ENT-xxx labels. Plaintext names must never appear here. Salt: see ENTITY_LEAK_GUARD_SALT in scripts/entity_leak_guard.py.",
+  "salt_env": "ENTITY_LEAK_GUARD_SALT",
+  "blocked": {}
 }
