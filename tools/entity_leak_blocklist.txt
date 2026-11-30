@@ -1,0 +1,14 @@
+# Blind entity leak blocklist.
+#
+# Format: <salt_hex>:<sha256_hex>
+#   digest = sha256(bytes.fromhex(salt_hex) + token.encode("utf-8"))
+#
+# Only salted digests are stored here. Never add a plaintext name to this file.
+# To add an entry, compute the digest locally and commit only the digest line:
+#   python3 -c "import hashlib,sys; s=bytes.fromhex(sys.argv[1]); \
+#     print(sys.argv[1]+':'+hashlib.sha256(s+sys.argv[2].encode()).hexdigest())" \
+#     <salt_hex> <token>
+#
+# Placeholder salt (rotate per deployment; keep the salt out of the blocklist
+# only if your threat model requires it - the digest alone is not reversible).
+9f2c4a7e1b3d5068:0000000000000000000000000000000000000000000000000000000000000000
