@@ -1,61 +1,80 @@
-# Measurement Evidence Data Model
+# Measurement Evidence Model
 
-Scope: storage for pool dispatch telemetry and Shadow A/B outcomes so that
-scoring and calibration operate on recorded evidence rather than impressions.
+This document describes the storage model that backs the epic's evidence baseline:
+pool telemetry and Shadow A/B runs must be persisted so that scoring and
+calibration operate on recorded evidence rather than impressions.
+
+## Purpose
+
+Every pool dispatch and every Shadow A/B arm outcome is stored together with the
+configuration version that was in force when it ran. Calibration queries can then
+restrict themselves to a complete configuration window and compare like with
+like.
 
 ## Tables
 
-### `dispatch_attempt`
-One row per dispatch attempt of a task on a worker.
+### `pool_dispatch_attempt`
 
-| Column | Type | Meaning |
-| --- | --- | --- |
-| `id` | BIGSERIAL | Surrogate key. |
-| `task_identity` | VARCHAR(128) | Stable identity of the logical task; shared by every attempt. |
-| `correlation_id` | VARCHAR(128) | Groups attempts and A/B arms belonging to one dispatch. |
-| `worker_id` | VARCHAR(128) | Worker that executed the attempt. |
-| `configuration_version` | VARCHAR(64) | Configuration in force during the attempt. |
-| `attempt_number` | INTEGER | 1-based ordinal within `task_identity`. |
-| `outcome` | VARCHAR(16) | `COMPLETED`, `FAILED` or `REQUEUED`. |
-| `duration_ms` | BIGINT | Wall-clock duration, non-negative. |
-| `started_at` / `finished_at` | TIMESTAMPTZ | Attempt window; `finished_at >= started_at`. |
+One row per dispatch attempt of a task to a worker.
 
-`UNIQUE (task_identity, attempt_number)` makes a requeue a new row under the
-same task identity instead of an overwrite, so both attempts remain queryable.
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `BIGSERIAL` | Surrogate primary key. |
+| `task_identity` | `VARCHAR(128)` | Stable identity of the logical task. Requeues of the same task share this value, which is how both attempts are linked to one task identity. |
+| `attempt_number` | `INTEGER` | 1-based ordinal of the attempt for this `task_identity`. |
+| `worker_id` | `VARCHAR(128)` | Identifier of the worker that executed the attempt. |
+| `duration_millis` | `BIGINT` | Wall-clock duration of the attempt in milliseconds. |
+| `outcome` | `VARCHAR(32)` | Terminal outcome (`COMPLETED`, `FAILED`, `REQUEUED`, ...). |
+| `configuration_version` | `VARCHAR(64)` | Opaque reference to the configuration in force. Never parsed by storage. |
+| `task_input_reference` | `VARCHAR(256)` | Reference to the immutable task input used by the attempt. |
+| `correlation_id` | `VARCHAR(128)` | Groups attempts that belong to the same logical run (including both A/B arms). |
+| `recorded_at` | `TIMESTAMPTZ` | When the attempt was recorded. |
 
-### `ab_run`
+Constraints:
+
+- `UNIQUE (task_identity, attempt_number)` — an attempt ordinal is unique per task.
+- `UNIQUE (correlation_id, worker_id, attempt_number)` — prevents duplicate
+  recording of the same attempt under the same correlation.
+- Index on `(configuration_version, recorded_at)` for calibration window queries.
+- Index on `(task_identity)` for requeue linkage queries.
+
+### `ab_arm_outcome`
+
 One row per arm of a Shadow A/B run.
 
-| Column | Type | Meaning |
-| --- | --- | --- |
-| `id` | BIGSERIAL | Surrogate key. |
-| `correlation_id` | VARCHAR(128) | Shared by both arms of one run. |
-| `task_identity` | VARCHAR(128) | Logical task under test. |
-| `task_input_ref` | VARCHAR(256) | Reference to the identical task input used by both arms. |
-| `arm` | VARCHAR(16) | `CONTROL` or `TREATMENT`. |
-| `worker_id` | VARCHAR(128) | Worker that executed the arm. |
-| `configuration_version` | VARCHAR(64) | Configuration in force during the arm. |
-| `outcome` | VARCHAR(16) | `COMPLETED` or `FAILED`. |
-| `duration_ms` | BIGINT | Wall-clock duration, non-negative. |
-| `started_at` / `finished_at` | TIMESTAMPTZ | Arm window; `finished_at >= started_at`. |
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `BIGSERIAL` | Surrogate primary key. |
+| `correlation_id` | `VARCHAR(128)` | Shared by both arms of the same run. |
+| `arm` | `VARCHAR(16)` | `A` or `B`. |
+| `task_identity` | `VARCHAR(128)` | Logical task identity, same value as the dispatch attempt. |
+| `task_input_reference` | `VARCHAR(256)` | Must be identical across both arms of one correlation. |
+| `worker_id` | `VARCHAR(128)` | Worker that executed the arm. |
+| `duration_millis` | `BIGINT` | Wall-clock duration of the arm. |
+| `outcome` | `VARCHAR(32)` | Terminal outcome of the arm. |
+| `configuration_version` | `VARCHAR(64)` | Opaque configuration reference in force for the arm. |
+| `recorded_at` | `TIMESTAMPTZ` | When the arm outcome was recorded. |
 
-`UNIQUE (correlation_id, arm)` guarantees exactly one row per arm per run, so a
-retried write cannot silently duplicate an arm's evidence.
+Constraints:
 
-## Calibration windows
+- `UNIQUE (correlation_id, arm)` — one row per arm per correlation.
+- `CHECK (arm IN ('A', 'B'))`.
+- Index on `(correlation_id)` for pairing both arms.
+- Index on `(configuration_version, recorded_at)` for calibration window queries.
 
-Both tables index `(configuration_version, finished_at)`. A calibration cycle
-queries a single `configuration_version` over a half-open time window
-(`finished_at >= start AND finished_at < end`), which excludes records produced
-under a different configuration and therefore cannot mix incomplete windows.
+## Invariants
+
+1. **Lineage.** Every row carries `configuration_version` and
+   `task_input_reference`. A row without lineage is not evidence.
+2. **Coherence.** Both A/B arms of one run share `correlation_id` and the same
+   `task_input_reference`; a mismatch is a data error, not a calibration input.
+3. **Task identity.** Requeued attempts of the same logical task share
+   `task_identity`; `attempt_number` distinguishes them.
+4. **Configuration window.** Calibration queries filter on
+   `configuration_version` and a bounded `recorded_at` range, so only records
+   from a complete configuration window are returned.
 
 ## Migration
 
-`src/main/resources/db/migration/V20261129223435304__measurement_evidence_schema.sql`
-
-## Verification
-
-Apply the migration, then run the statements in
-`src/test/resources/db/measurement_evidence_schema_test.sql` against the same
-database. All statements must succeed; the inserts exercise the dispatch,
-requeue-linkage, A/B correlation and calibration-window acceptance criteria.
+The schema is created by the Flyway migration
+`V20261129223435304__create_measurement_evidence_schema.sql`.
