@@ -1,25 +1,67 @@
 name: CI
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
   push:
-    branches:
-      - main
+    branches: [ "**" ]
+  pull_request:
+    branches: [ "**" ]
+
+env:
+  # Set to "false" to temporarily skip the anonymisation guard stage.
+  # When disabled the pipeline emits an explicit warning that anonymisation
+  # is UNENFORCED and the run is marked as such in the log.
+  ENTITY_LEAK_GUARD_ENABLED: "true"
 
 jobs:
-  backend-verification:
-    name: Backend Verification
+  entity-leak-guard:
+    name: Entity Leak Guard (blocking)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Warn if anonymisation guard is disabled
+        if: env.ENTITY_LEAK_GUARD_ENABLED != 'true'
+        run: |
+          echo "::warning title=Anonymisation UNENFORCED::ENTITY_LEAK_GUARD_ENABLED is not 'true'. The entity leak guard stage is SKIPPED and anonymisation is UNENFORCED for this run."
+          echo "WARNING: anonymisation is UNENFORCED - entity leak guard stage disabled by configuration."
+
+      - name: Run entity leak guard
+        if: env.ENTITY_LEAK_GUARD_ENABLED == 'true'
+        run: |
+          set -euo pipefail
+          python scripts/entity_leak_guard.py --report leak-guard-report.json
+          SCANNED=$(python -c "import json;print(json.load(open('leak-guard-report.json')).get('scanned_artifacts', 0))")
+          echo "Entity leak guard PASSED - scanned artifacts: ${SCANNED}"
+          echo "scanned_artifacts=${SCANNED}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload leak guard report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: leak-guard-report
+          path: leak-guard-report.json
+          if-no-files-found: ignore
+
+  build:
+    name: Build and Test
+    runs-on: ubuntu-latest
+    needs: entity-leak-guard
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '21'
+          distribution: temurin
+          java-version: "17"
+          cache: maven
 
-      - name: Run Maven tests
-        run: mvn clean test
+      - name: Build and verify
+        run: mvn -B --no-transfer-progress verify
