@@ -1,0 +1,10 @@
+{
+  "entities": [
+    { "code": "TASK", "tier": "T3" },
+    { "code": "SESSION", "tier": "T3" },
+    { "code": "WISHLIST", "tier": "T2" },
+    { "code": "EPIC", "tier": "T2" },
+    { "code": "NOTE", "tier": "T1" },
+    { "code": "TAG", "tier": "T1" }
+  ]
+}
