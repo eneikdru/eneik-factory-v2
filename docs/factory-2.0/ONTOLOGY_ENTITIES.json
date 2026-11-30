@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "entities": [
+    {
+      "id": "t1-core-signal",
+      "tier": "T1",
+      "base_weight": 1.0,
+      "max_weight": 1.5
+    },
+    {
+      "id": "t2-context-bundle",
+      "tier": "T2",
+      "base_weight": 2.5,
+      "max_weight": 4.0
+    },
+    {
+      "id": "t3-ontology-root",
+      "tier": "T3",
+      "base_weight": 5.0,
+      "max_weight": 8.0
+    }
+  ]
+}

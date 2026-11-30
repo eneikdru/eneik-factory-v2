@@ -1,0 +1,5 @@
+/workspace/src/main/java/com/eneik/factory/registry/EntityRanking.java
+/workspace/src/main/java/com/eneik/factory/registry/EntityTier.java
+/workspace/src/main/java/com/eneik/factory/registry/RegistryEntity.java
+/workspace/src/main/java/com/eneik/factory/registry/WeightResolver.java
+/workspace/src/main/java/com/eneik/factory/registry/WeightValidationException.java
