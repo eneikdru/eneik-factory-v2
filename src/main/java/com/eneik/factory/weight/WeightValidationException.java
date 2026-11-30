@@ -1,12 +1,13 @@
 package com.eneik.factory.weight;
 
 /**
- * Typed validation error raised when effective-weight input is not usable.
+ * Typed validation error raised when effective-weight computation is requested with
+ * invalid input (for example a negative or missing multiplier).
  *
- * <p>This is deliberately a checked-style, explicit signal: invalid input is
- * never silently clamped and never persisted.
+ * <p>This is a checked exception on purpose: callers must handle it explicitly and
+ * must not persist any value when it is thrown.
  */
-public class WeightValidationException extends RuntimeException {
+public class WeightValidationException extends Exception {
 
     private static final long serialVersionUID = 1L;
 
