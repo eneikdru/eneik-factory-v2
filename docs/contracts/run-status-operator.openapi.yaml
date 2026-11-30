@@ -1,0 +1,206 @@
+openapi: 3.0.3
+info:
+  title: Operator Run Status Contract
+  version: 1.0.0
+  description: |
+    Shared, machine-readable contract for the operator-facing run-status surface.
+    Both the backend (BARCAN-TAG-02) and the operator UI (BARCAN-TAG-11) build
+    against this document. It is a specification only; it contains no
+    implementation and no internal worker implementation details.
+
+    Grounding: the response shape mirrors the existing domain model
+    (OrchestrationRun, RunStatus, StageExecution, StageAttempt) and the
+    IllegalTransitionException raised by the orchestration state machine.
+
+    Versioning: this contract is a binding shared plan. Any change to field
+    names, types, or status codes requires a version bump and joint review by
+    both consuming roles.
+  contact:
+    name: Eneik Factory API Contract Owner
+  license:
+    name: Proprietary
+servers:
+  - url: /api/v1
+    description: Operator API base path
+paths:
+  /runs/{runId}/status:
+    get:
+      operationId: getRunStatus
+      summary: Read the current status of a single run
+      description: |
+        Returns a cheap, versioned snapshot of the run's current status.
+        When no transition has occurred since the caller's last poll, the
+        response is still cheap (no history payload) and carries a monotonic
+        `version` that the caller can compare to detect change.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          description: Opaque run identifier.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Current run status snapshot.
+          headers:
+            ETag:
+              description: Opaque validator derived from `version`.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatusSnapshot'
+        '304':
+          description: |
+            Not modified. Returned when the caller supplies `If-None-Match`
+            matching the current `version`; no transition has occurred.
+        '404':
+          description: Unknown run. The run id does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: |
+            Illegal transition. The requested status view is inconsistent with
+            the run's current lifecycle state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Datastore unavailable. The status cannot be read now.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  schemas:
+    RunStatusSnapshot:
+      type: object
+      description: |
+        Cheap, versioned snapshot of a run's status. Carries no full history;
+        only the current stage, the last completed stage, attempt counts, and
+        a failure reason when present.
+      required:
+        - runId
+        - version
+        - status
+        - currentStage
+        - attemptCounts
+      additionalProperties: false
+      properties:
+        runId:
+          type: string
+          format: uuid
+          description: Opaque run identifier.
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Monotonic version of this run's status. Increases by at least one
+            on every transition. Callers poll cheaply by comparing versions.
+        status:
+          $ref: '#/components/schemas/RunLifecycleStatus'
+        currentStage:
+          $ref: '#/components/schemas/StageRef'
+        lastCompletedStage:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/StageRef'
+          description: |
+            The most recently completed stage, or null when no stage has
+            completed yet.
+        attemptCounts:
+          $ref: '#/components/schemas/AttemptCounts'
+        failureReason:
+          type: string
+          nullable: true
+          maxLength: 2048
+          description: |
+            Human-readable failure reason when the run is in a failed state;
+            null otherwise.
+        updatedAt:
+          type: string
+          format: date-time
+          description: Timestamp of the last transition, in RFC 3339 UTC.
+    RunLifecycleStatus:
+      type: string
+      description: Lifecycle status of a run.
+      enum:
+        - PENDING
+        - RUNNING
+        - SUCCEEDED
+        - FAILED
+        - CANCELLED
+    StageRef:
+      type: object
+      description: Reference to a single stage within a run.
+      required:
+        - stageId
+        - stageName
+      additionalProperties: false
+      properties:
+        stageId:
+          type: string
+          description: Opaque stage identifier, unique within the run.
+        stageName:
+          type: string
+          maxLength: 128
+          description: Human-readable stage name.
+        status:
+          $ref: '#/components/schemas/StageLifecycleStatus'
+    StageLifecycleStatus:
+      type: string
+      description: Lifecycle status of a stage.
+      enum:
+        - PENDING
+        - RUNNING
+        - SUCCEEDED
+        - FAILED
+        - SKIPPED
+    AttemptCounts:
+      type: object
+      description: |
+        Attempt counts for the run. `total` is the sum of attempts across all
+        stages; `currentStage` is the attempt count for the current stage.
+      required:
+        - total
+        - currentStage
+      additionalProperties: false
+      properties:
+        total:
+          type: integer
+          format: int32
+          minimum: 0
+        currentStage:
+          type: integer
+          format: int32
+          minimum: 0
+    ErrorResponse:
+      type: object
+      description: Standard error envelope for this contract.
+      required:
+        - code
+        - message
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable error code.
+          enum:
+            - UNKNOWN_RUN
+            - ILLEGAL_TRANSITION
+            - DATASTORE_UNAVAILABLE
+        message:
+          type: string
+          maxLength: 1024
+          description: Human-readable error message.
+        runId:
+          type: string
+          format: uuid
+          nullable: true
+          description: The run id the error refers to, when known.
