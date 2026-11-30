@@ -1,0 +1,4 @@
+{
+  "_comment": "Blocked-name manifest. Entries are SHA-256 digests only; plaintext names must never be committed here. Add a digest with: python -c \"import hashlib,sys;print(hashlib.sha256(sys.argv[1].encode()).hexdigest())\" <name>",
+  "blocked_sha256": []
+}
