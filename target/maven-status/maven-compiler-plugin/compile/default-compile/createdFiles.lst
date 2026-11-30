@@ -1,0 +1,8 @@
+com/eneik/factory/run/Run.class
+com/eneik/factory/run/RunRepository.class
+com/eneik/factory/run/RunHistoryService.class
+com/eneik/factory/run/RunStatus.class
+com/eneik/factory/run/StageTransition.class
+com/eneik/factory/run/ClockConfig.class
+com/eneik/factory/run/StageOutcome.class
+com/eneik/factory/run/StageTransitionRepository.class
