@@ -1,11 +1,7 @@
 package com.eneik.factory.orchestration;
 
 /**
- * Lifecycle of a single stage inside a run.
- *
- * <p>Terminal values are {@link #SUCCEEDED} and {@link #FAILED}. A stage in a
- * terminal state must never be transitioned again; the engine enforces this
- * with a typed {@link IllegalTransitionException}.</p>
+ * Lifecycle of a single stage execution. Terminal values: SUCCEEDED, FAILED.
  */
 public enum StageStatus {
     PENDING,
