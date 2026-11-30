@@ -1,0 +1,118 @@
+openapi: 3.0.3
+info:
+  title: Run Status Contract
+  version: 1.0.0
+  description: |
+    Shared contract for the operator run-status surface. Backend and frontend
+    build against this document independently. The contract intentionally
+    exposes only operator-facing run state; it must not reference internal
+    worker implementation details.
+servers:
+  - url: /
+paths:
+  /api/runs/{runId}/status:
+    get:
+      operationId: getRunStatus
+      summary: Get the current status of a run.
+      description: |
+        Returns a cheap snapshot of the run's current status. When no
+        transition has occurred since the caller's last poll, the response
+        still carries the same monotonic `version` and does not include full
+        history.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          description: Stable identifier of the run.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Current run status snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatus'
+        '404':
+          description: Unknown run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Illegal transition requested or observed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Datastore unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  schemas:
+    RunStatus:
+      type: object
+      description: |
+        Operator-facing snapshot of a run. Contains no internal worker
+        implementation details.
+      required:
+        - runId
+        - version
+        - currentStage
+        - attemptCount
+      properties:
+        runId:
+          type: string
+          format: uuid
+          description: Stable identifier of the run.
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Monotonic version of this run's status. Increases by at least one
+            on every state transition. Callers can poll cheaply and compare
+            versions to detect change.
+        currentStage:
+          type: string
+          description: Name of the stage the run is currently in.
+        lastCompletedStage:
+          type: string
+          nullable: true
+          description: Name of the most recently completed stage, if any.
+        attemptCount:
+          type: integer
+          minimum: 0
+          description: Number of attempts made for the current stage.
+        totalAttemptCount:
+          type: integer
+          minimum: 0
+          description: Total number of attempts made across all stages.
+        failureReason:
+          type: string
+          nullable: true
+          description: Human-readable failure reason, present only when the run has failed.
+        updatedAt:
+          type: string
+          format: date-time
+          description: Timestamp of the last status transition.
+    ErrorResponse:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          enum:
+            - UNKNOWN_RUN
+            - ILLEGAL_TRANSITION
+            - DATASTORE_UNAVAILABLE
+          description: Machine-readable error code.
+        message:
+          type: string
+          description: Human-readable error message.
