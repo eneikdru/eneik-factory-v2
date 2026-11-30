@@ -1,50 +1,103 @@
 package com.eneik.factory.weight;
 
 /**
- * The single canonical calculator for effective weight.
+ * Single resolver for effective weight across every ranking consumer.
  *
- * <p>Contract:
- * <ul>
- *   <li>effective = min(tier.baseWeight * multiplier, tier.ceiling)</li>
- *   <li>a tier can never exceed its ceiling through any code path</li>
- *   <li>a negative or missing multiplier raises a typed validation error</li>
- *   <li>the same inputs always produce a bit-identical result</li>
- * </ul>
+ * <p>Formula (rigid, one meaning system-wide):
+ * <pre>effective_weight = min(max_weight, base_weight * runtime_multiplier)</pre>
  *
- * <p>This class is stateless and therefore safe to share.
+ * <p>The result reports which term decided the value ({@code PRODUCT} or {@code CAP}) so
+ * downstream consumers can defend the number without re-deriving it.
  */
 public final class EffectiveWeightCalculator {
 
+    /** Which term of {@code min(max_weight, base_weight * runtime_multiplier)} decided the value. */
+    public enum DecisionTerm {
+        PRODUCT,
+        CAP
+    }
+
+    /** Immutable result of a resolution. */
+    public static final class EffectiveWeight {
+        private final double value;
+        private final DecisionTerm decidedBy;
+        private final double baseWeight;
+        private final double runtimeMultiplier;
+        private final double maxWeight;
+
+        EffectiveWeight(double value,
+                        DecisionTerm decidedBy,
+                        double baseWeight,
+                        double runtimeMultiplier,
+                        double maxWeight) {
+            this.value = value;
+            this.decidedBy = decidedBy;
+            this.baseWeight = baseWeight;
+            this.runtimeMultiplier = runtimeMultiplier;
+            this.maxWeight = maxWeight;
+        }
+
+        public double getValue() {
+            return value;
+        }
+
+        public DecisionTerm getDecidedBy() {
+            return decidedBy;
+        }
+
+        public double getBaseWeight() {
+            return baseWeight;
+        }
+
+        public double getRuntimeMultiplier() {
+            return runtimeMultiplier;
+        }
+
+        public double getMaxWeight() {
+            return maxWeight;
+        }
+    }
+
     /**
-     * Computes the effective weight for a tier and a multiplier.
+     * Resolve the effective weight.
      *
-     * @param tier       the tier whose base weight and ceiling apply; must not be null
-     * @param multiplier the positive multiplier; must not be null and must be &gt;= 0
-     * @return the clamped effective weight, never above {@code tier.ceiling()}
-     * @throws WeightValidationException if the tier is null, the multiplier is null,
-     *                                   or the multiplier is negative
+     * @param baseWeight        the tier base weight (must be finite and non-negative)
+     * @param runtimeMultiplier the runtime multiplier (must be finite and non-negative)
+     * @param maxWeight         the tier cap (must be finite and non-negative)
+     * @return the resolved weight together with the deciding term
+     * @throws WeightValidationException if any input is non-finite or negative
      */
-    public double compute(Tier tier, Double multiplier) {
-        if (tier == null) {
-            throw new WeightValidationException("tier", "tier must not be null");
-        }
-        if (multiplier == null) {
-            throw new WeightValidationException("multiplier", "multiplier must not be null");
-        }
-        if (multiplier.isNaN() || multiplier.isInfinite()) {
-            throw new WeightValidationException("multiplier", "multiplier must be a finite number");
-        }
-        if (multiplier < 0.0d) {
-            throw new WeightValidationException("multiplier", "multiplier must not be negative");
-        }
+    public EffectiveWeight resolve(double baseWeight, double runtimeMultiplier, double maxWeight) {
+        validateFiniteNonNegative(baseWeight, "baseWeight",
+                WeightValidationException.CODE_NON_FINITE_BASE,
+                WeightValidationException.CODE_NEGATIVE_BASE);
+        validateFiniteNonNegative(runtimeMultiplier, "runtimeMultiplier",
+                WeightValidationException.CODE_NON_FINITE_MULTIPLIER,
+                WeightValidationException.CODE_NEGATIVE_MULTIPLIER);
+        validateFiniteNonNegative(maxWeight, "maxWeight",
+                WeightValidationException.CODE_NON_FINITE_CAP,
+                WeightValidationException.CODE_NEGATIVE_CAP);
 
-        double raw = tier.baseWeight() * multiplier;
-        double ceiling = tier.ceiling();
-
-        // A single clamp point: no caller can bypass the ceiling.
-        if (raw > ceiling) {
-            return ceiling;
+        double product = baseWeight * runtimeMultiplier;
+        if (product <= maxWeight) {
+            return new EffectiveWeight(product, DecisionTerm.PRODUCT,
+                    baseWeight, runtimeMultiplier, maxWeight);
         }
-        return raw;
+        return new EffectiveWeight(maxWeight, DecisionTerm.CAP,
+                baseWeight, runtimeMultiplier, maxWeight);
+    }
+
+    private static void validateFiniteNonNegative(double value,
+                                                  String field,
+                                                  String nonFiniteCode,
+                                                  String negativeCode) {
+        if (Double.isNaN(value) || Double.isInfinite(value)) {
+            throw new WeightValidationException(nonFiniteCode, field,
+                    field + " must be a finite number but was " + value);
+        }
+        if (value < 0.0d) {
+            throw new WeightValidationException(negativeCode, field,
+                    field + " must be non-negative but was " + value);
+        }
     }
 }
