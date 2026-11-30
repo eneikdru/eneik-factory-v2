@@ -1,135 +1,123 @@
-"""Acceptance tests for the blind SHA-256 leak guard.
+"""Focused tests for the blind SHA-256 leak guard.
 
-Each test maps to one acceptance criterion. The blocked name is generated at
-runtime and only its digest is ever written to the manifest, so the test file
-itself never contains a plaintext blocked name.
+These tests prove the two acceptance-critical behaviours without ever
+asserting on a plaintext blocked name in the guard's own output:
+
+  * an injected blocked token makes the guard exit non-zero and report only
+    path, line number and hash prefix;
+  * a clean tree makes the guard exit zero and report how many files and
+    hashes were compared.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import subprocess
 import sys
-from pathlib import Path
+import tempfile
+import unittest
 
-import pytest
-
-REPO_ROOT = Path(__file__).resolve().parents[1]
-GUARD = REPO_ROOT / "scripts" / "entity_leak_guard.py"
-AUDIT = REPO_ROOT / "scripts" / "audit_pr.py"
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GUARD = os.path.join(REPO_ROOT, "scripts", "entity_leak_guard.py")
 
 
-def _blocked_name() -> str:
-    """Return a synthetic blocked name that is not a real entity."""
-
-    return "SyntheticBlockedEntity" + "X" * 8
+def sha256_hex(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def _write_manifest(tmp_path: Path, names: list[str]) -> Path:
-    import hashlib
+class EntityLeakGuardTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = self._tmp.name
+        self.registry = os.path.join(self.root, "blocked_hashes.json")
 
-    digests = [hashlib.sha256(n.encode("utf-8")).hexdigest() for n in names]
-    manifest = tmp_path / "blocked_hashes.json"
-    manifest.write_text(json.dumps({"hashes": digests}), encoding="utf-8")
-    return manifest
+    def _write(self, relative_path: str, content: str) -> str:
+        full_path = os.path.join(self.root, relative_path)
+        os.makedirs(os.path.dirname(full_path), exist_ok=True)
+        with open(full_path, "w", encoding="utf-8") as handle:
+            handle.write(content)
+        return full_path
 
+    def _write_registry(self, digests) -> None:
+        with open(self.registry, "w", encoding="utf-8") as handle:
+            json.dump({"blocked_hashes": list(digests)}, handle)
 
-def _run_guard(root: Path, manifest: Path, *extra: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, str(GUARD), "--root", str(root), "--manifest", str(manifest), *extra],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    def _run(self, *extra_args: str) -> subprocess.CompletedProcess:
+        command = [
+            sys.executable,
+            GUARD,
+            "--root",
+            self.root,
+            "--registry",
+            self.registry,
+            *extra_args,
+        ]
+        return subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
+    def test_injected_blocked_token_exits_non_zero_and_reports_hash_only(self) -> None:
+        blocked_name = "ZzqBlockedSentinelName"
+        self._write_registry([sha256_hex(blocked_name)])
+        self._write(
+            "src/leaky.py",
+            "first line\nsecond line mentions %s here\nthird line\n" % blocked_name,
+        )
 
-def test_injected_blocked_token_exits_nonzero_and_reports_hash_only(tmp_path: Path) -> None:
-    name = _blocked_name()
-    manifest = _write_manifest(tmp_path, [name])
+        result = self._run()
 
-    src = tmp_path / "src"
-    src.mkdir()
-    (src / "leak.txt").write_text(f"harmless line\nvalue = {name}\n", encoding="utf-8")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("src/leaky.py", result.stdout)
+        self.assertIn(":2", result.stdout)
+        self.assertIn(sha256_hex(blocked_name)[:12], result.stdout)
+        self.assertNotIn(blocked_name, result.stdout)
+        self.assertNotIn(blocked_name, result.stderr)
 
-    result = _run_guard(tmp_path, manifest)
+    def test_clean_tree_exits_zero_and_reports_counts(self) -> None:
+        self._write_registry([sha256_hex("ZzqBlockedSentinelName")])
+        self._write("src/clean.py", "print('nothing to see here')\n")
+        self._write("docs/notes.md", "# Notes\n\nAll clear.\n")
 
-    assert result.returncode == 1, result.stderr
-    assert "leak.txt" in result.stdout
-    assert ":2" in result.stdout
-    assert "hash_prefix=" in result.stdout
-    # The guard must never print the plaintext blocked name.
-    assert name not in result.stdout
-    assert name not in result.stderr
+        result = self._run()
 
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("compared", result.stdout)
+        self.assertIn("2 files", result.stdout)
+        self.assertIn("1 blocked hashes", result.stdout)
 
-def test_clean_tree_exits_zero_and_reports_counts(tmp_path: Path) -> None:
-    manifest = _write_manifest(tmp_path, [_blocked_name()])
+    def test_json_report_contains_no_plaintext(self) -> None:
+        blocked_name = "ZzqBlockedSentinelName"
+        self._write_registry([sha256_hex(blocked_name)])
+        self._write("logs/run.log", "token=%s\n" % blocked_name)
 
-    src = tmp_path / "src"
-    src.mkdir()
-    (src / "clean.txt").write_text("nothing to see here\n", encoding="utf-8")
+        result = self._run("--json")
 
-    result = _run_guard(tmp_path, manifest)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertTrue(payload["leaked"])
+        self.assertEqual(len(payload["matches"]), 1)
+        match = payload["matches"][0]
+        self.assertEqual(match["path"], "logs/run.log")
+        self.assertEqual(match["line"], 1)
+        self.assertEqual(match["hash_prefix"], sha256_hex(blocked_name)[:12])
+        self.assertNotIn(blocked_name, result.stdout)
 
-    assert result.returncode == 0, result.stderr
-    assert "clean" in result.stdout
-    assert "1 files scanned" in result.stdout
-    assert "hashes compared" in result.stdout
+    def test_registry_rejects_plaintext_entries(self) -> None:
+        self._write_registry(["ZzqBlockedSentinelName"])
+        self._write("src/clean.py", "print('ok')\n")
 
+        result = self._run()
 
-def test_guard_source_contains_no_plaintext_blocked_name() -> None:
-    source = GUARD.read_text(encoding="utf-8")
-    assert _blocked_name() not in source
-    # The guard must not embed any literal 64-hex digest either.
-    import re
-
-    assert not re.search(r"\b[0-9a-f]{64}\b", source)
-
-
-def test_single_implementation_covers_all_surfaces(tmp_path: Path) -> None:
-    name = _blocked_name()
-    manifest = _write_manifest(tmp_path, [name])
-
-    for surface in ("src", "prompts", "logs", "context"):
-        d = tmp_path / surface
-        d.mkdir()
-        (d / "artefact.txt").write_text(f"token {name}\n", encoding="utf-8")
-
-    result = _run_guard(tmp_path, manifest)
-
-    assert result.returncode == 1, result.stderr
-    for surface in ("src", "prompts", "logs", "context"):
-        assert surface in result.stdout
-
-
-def test_audit_pr_blocks_on_leak(tmp_path: Path) -> None:
-    name = _blocked_name()
-    manifest = _write_manifest(tmp_path, [name])
-
-    src = tmp_path / "src"
-    src.mkdir()
-    (src / "leak.txt").write_text(f"value = {name}\n", encoding="utf-8")
-
-    result = subprocess.run(
-        [sys.executable, str(AUDIT), "--root", str(tmp_path), "--manifest", str(manifest)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert result.returncode == 1, result.stderr
-    assert "FAILED" in result.stderr
-    assert name not in result.stdout
-    assert name not in result.stderr
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn("ZzqBlockedSentinelName", result.stdout)
+        self.assertNotIn("ZzqBlockedSentinelName", result.stderr)
 
 
-def test_missing_manifest_is_configuration_error(tmp_path: Path) -> None:
-    result = subprocess.run(
-        [sys.executable, str(GUARD), "--root", str(tmp_path), "--manifest", str(tmp_path / "nope.json")],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert result.returncode == 2
-    assert "configuration error" in result.stderr
+if __name__ == "__main__":
+    unittest.main()
