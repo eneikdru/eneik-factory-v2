@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "tiers": {
+    "T3": { "base_weight": 5.0, "max_weight": 8.0 },
+    "T2": { "base_weight": 2.5, "max_weight": 4.0 },
+    "T1": { "base_weight": 1.0, "max_weight": 1.5 }
+  },
+  "entities": [
+    {
+      "code": "ENT-042",
+      "slot": "SLOT-ALPHA",
+      "tier": "T3",
+      "base_weight": 5.0,
+      "max_weight": 8.0,
+      "metadata": { "kind": "core", "coded_label": "CORE-ALPHA" }
+    },
+    {
+      "code": "ENT-043",
+      "slot": "SLOT-ALPHA",
+      "tier": "T2",
+      "base_weight": 2.5,
+      "max_weight": 4.0,
+      "metadata": { "kind": "support", "coded_label": "SUPPORT-ALPHA" }
+    },
+    {
+      "code": "ENT-044",
+      "slot": "SLOT-ALPHA",
+      "tier": "T1",
+      "base_weight": 1.0,
+      "max_weight": 1.5,
+      "metadata": { "kind": "leaf", "coded_label": "LEAF-ALPHA" }
+    },
+    {
+      "code": "ENT-101",
+      "slot": "SLOT-BETA",
+      "tier": "T2",
+      "base_weight": 2.5,
+      "max_weight": 4.0,
+      "metadata": { "kind": "support", "coded_label": "SUPPORT-BETA" }
+    },
+    {
+      "code": "ENT-102",
+      "slot": "SLOT-BETA",
+      "tier": "T1",
+      "base_weight": 1.0,
+      "max_weight": 1.5,
+      "metadata": { "kind": "leaf", "coded_label": "LEAF-BETA" }
+    }
+  ]
+}
