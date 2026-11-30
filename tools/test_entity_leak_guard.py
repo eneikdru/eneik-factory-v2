@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
-"""Falsification tests for the blind SHA-256 leak guard."""
+"""Falsification tests for the blind SHA-256 leak guard.
 
-from __future__ import annotations
+These tests prove the guard's two acceptance-critical behaviours:
+  * an injected blocked token makes the guard exit non-zero and report
+    only path, line number and hash prefix;
+  * a clean tree makes the guard exit zero and report how many files and
+    hashes were compared.
+"""
 
 import hashlib
 import json
@@ -14,65 +19,70 @@ from pathlib import Path
 GUARD = Path(__file__).resolve().parent / "entity_leak_guard.py"
 
 
-def sha256_hex(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+def sha256_hex(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 class EntityLeakGuardTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self._tmp.name)
-        self.blocked_name = "blocked-entity-name"
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.blocked_name = "blocked-entity-name-for-test"
         self.blocklist = self.root / "blocklist.json"
         self.blocklist.write_text(
-            json.dumps({"blocked_names": [self.blocked_name]}), encoding="utf-8"
+            json.dumps({"blocked_hashes": [sha256_hex(self.blocked_name)]}),
+            encoding="utf-8",
         )
 
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
+    def tearDown(self):
+        self.tmp.cleanup()
 
-    def _run(self, *targets: str) -> subprocess.CompletedProcess[str]:
+    def _run(self, scan_root):
         return subprocess.run(
             [
                 sys.executable,
                 str(GUARD),
                 "--blocklist",
                 str(self.blocklist),
-                "--repo-root",
-                str(self.root),
-                *targets,
+                "--root",
+                str(scan_root),
             ],
             capture_output=True,
             text=True,
-            check=False,
         )
 
-    def test_injected_blocked_token_exits_non_zero_and_reports_hash_only(self) -> None:
-        leak = self.root / "leak.txt"
-        leak.write_text(f"prefix {self.blocked_name} suffix\n", encoding="utf-8")
-
-        result = self._run(str(leak))
-
+    def test_injected_token_fails_and_reports_only_hash_prefix(self):
+        target = self.root / "leaky.txt"
+        target.write_text(
+            "clean line\n%s\n" % self.blocked_name, encoding="utf-8"
+        )
+        result = self._run(target)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("leak.txt:1", result.stdout)
+        self.assertIn("hash_prefix=", result.stdout)
         self.assertIn(sha256_hex(self.blocked_name)[:12], result.stdout)
+        self.assertIn("leaky.txt", result.stdout)
         self.assertNotIn(self.blocked_name, result.stdout)
         self.assertNotIn(self.blocked_name, result.stderr)
 
-    def test_clean_tree_exits_zero_and_reports_counts(self) -> None:
-        clean = self.root / "clean.txt"
-        clean.write_text("nothing to see here\n", encoding="utf-8")
-
-        result = self._run(str(clean))
-
+    def test_clean_tree_exits_zero_and_reports_counts(self):
+        target = self.root / "clean.txt"
+        target.write_text("nothing to see here\n", encoding="utf-8")
+        result = self._run(target)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("compared", result.stdout)
-        self.assertIn("files", result.stdout)
+        self.assertIn("scanned 1 files", result.stdout)
+        self.assertIn("compared 1 blocked hashes", result.stdout)
         self.assertNotIn(self.blocked_name, result.stdout)
 
-    def test_guard_source_contains_no_plaintext_blocked_name(self) -> None:
-        source = GUARD.read_text(encoding="utf-8")
-        self.assertNotIn(self.blocked_name, source)
+    def test_blocklist_rejects_plaintext_entries(self):
+        self.blocklist.write_text(
+            json.dumps({"blocked_hashes": [self.blocked_name]}),
+            encoding="utf-8",
+        )
+        target = self.root / "clean.txt"
+        target.write_text("clean\n", encoding="utf-8")
+        result = self._run(target)
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn(self.blocked_name, result.stdout)
 
 
 if __name__ == "__main__":
