@@ -1,0 +1,15 @@
+{
+  "tier_table": {
+    "T1": { "base_weight": 1.0, "max_weight": 1.5 },
+    "T2": { "base_weight": 2.5, "max_weight": 4.0 },
+    "T3": { "base_weight": 5.0, "max_weight": 8.0 }
+  },
+  "entities": [
+    { "entity_code": "ONTOLOGY_CORE", "tier": "T3" },
+    { "entity_code": "ONTOLOGY_RELATION", "tier": "T3" },
+    { "entity_code": "ONTOLOGY_ATTRIBUTE", "tier": "T2" },
+    { "entity_code": "ONTOLOGY_CONSTRAINT", "tier": "T2" },
+    { "entity_code": "ONTOLOGY_ANNOTATION", "tier": "T1" },
+    { "entity_code": "ONTOLOGY_TAG", "tier": "T1" }
+  ]
+}
