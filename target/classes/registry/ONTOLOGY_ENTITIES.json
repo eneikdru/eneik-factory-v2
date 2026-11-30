@@ -1,0 +1,7 @@
+[
+  {"code": "ENT-001", "slot": "SLOT-ALPHA", "kind": "T1", "tier": "T1"},
+  {"code": "ENT-002", "slot": "SLOT-ALPHA", "kind": "T1", "tier": "T1"},
+  {"code": "ENT-042", "slot": "SLOT-BETA", "kind": "T2", "tier": "T2"},
+  {"code": "ENT-043", "slot": "SLOT-BETA", "kind": "T2", "tier": "T2"},
+  {"code": "ENT-100", "slot": "SLOT-GAMMA", "kind": "T3", "tier": "T3"}
+]
