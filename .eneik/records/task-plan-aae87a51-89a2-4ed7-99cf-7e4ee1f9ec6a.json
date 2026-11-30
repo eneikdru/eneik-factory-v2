@@ -1,0 +1,35 @@
+{
+  "epics": [
+    {
+      "existingEpicId": null,
+      "title": "Wire weight model into existing registry with a single tier-constant source",
+      "jtbd": "When the factory loads the entity weight model, I want the tier table to be the only place numeric tier constants live and the loader to sit inside the existing com.eneik.factory.registry package, so that the accepted recovery work actually satisfies its criteria and the registry is genuinely wired end-to-end.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complicated",
+      "sixSigmaMetric": "Zero duplicated numeric tier constants outside the single tier table (grep count = 1 definition site) and 100% of weight-model classes under com.eneik.factory.registry",
+      "tocConstraintRef": "Merged PR #207 left the weight model orphaned in com.example.registry and duplicated tier constants, blocking the registry from using it",
+      "sourceIndex": 0,
+      "requirements": [
+        "R1: The numeric tier constants (T3 base 5.0 / max 8.0, T2 base 2.5 / max 4.0, T1 base 1.0 / max 1.5) must be defined in exactly one place in the codebase and referenced everywhere else, including tests.",
+        "R2: The weight-model loader and its supporting classes must live under the repository's real package com.eneik.factory.registry (not com.example.registry) and be wired into the existing registry so the loaded model is actually used.",
+        "R3: Loading must still fail deterministically at startup when the tier table contradicts the canonical values, and ingestion must still fail with an error naming only the entity code for an unknown tier or a base weight above its own maximum.",
+        "R4: The patch must touch only source, config, test, or documentation files needed for this fix, with no unrelated scope and no new data schema, API contract, or UI."
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Relocate weight model into com.eneik.factory.registry and de-duplicate tier constants",
+          "roleTag": "BARCAN-TAG-02",
+          "jtbd": "When implementing the weight-model fix for this epic, I want to move the loader and its classes into com.eneik.factory.registry, make the tier table the single source of numeric constants, and wire it into the existing registry, so that the merged change meets its acceptance criteria instead of sitting orphaned and duplicated.",
+          "acceptanceCriteria": "Given the codebase, When searched for 1.0/1.5/2.5/4.0/5.0/8.0 as tier constants, Then they appear only in the single tier table definition and tests reference that table rather than hardcoding them.\nGiven the weight-model classes, When the package declarations are inspected, Then they are under com.eneik.factory.registry and the existing registry uses the loaded model.\nGiven a tier table contradicting canonical values or an entity with an unknown tier or base weight above its maximum, When loaded, Then startup/ingestion fails deterministically naming only the entity code.\nGiven the PR diff, When reviewed, Then it contains only source, config, test, or documentation files needed for this fix.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Duplicated tier constants and orphaned com.example.registry package in merged PR #207",
+          "sixSigmaMetric": "One definition site for tier constants and zero weight-model classes outside com.eneik.factory.registry",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R2", "R3", "R4"]
+        }
+      ]
+    }
+  ]
+}
