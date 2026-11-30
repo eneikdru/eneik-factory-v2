@@ -1,0 +1,330 @@
+openapi: 3.0.3
+info:
+  title: Run Status Contract
+  version: 1.0.0
+  description: |
+    Shared, machine-readable contract for the operator-facing run-status surface.
+    Both the backend implementation and the operator UI build against this file;
+    it is the single source of truth for endpoints, request/response shape and
+    error cases. It intentionally exposes no internal worker implementation
+    details (no worker ids, no pool internals, no queue names, no scheduling
+    metadata) - only the operator-visible lifecycle of a run.
+
+    Polling is cheap by design: a status poll returns the current snapshot plus a
+    monotonic `version` integer. Consumers compare `version` to detect change and
+    only fetch history when the version has advanced.
+  contact:
+    name: API Contract Designer (BARCAN-TAG-12)
+  license:
+    name: Proprietary
+servers:
+  - url: /api/v1
+    description: Versioned application API
+paths:
+  /runs/{runId}/status:
+    get:
+      operationId: getRunStatus
+      summary: Get the current status snapshot of a run
+      description: |
+        Returns a cheap snapshot of the run's current status. The response carries
+        a monotonic `version` that increases on every state transition. When no
+        transition has occurred since the caller's last observed version, the
+        payload is identical apart from nothing - callers should compare `version`
+        and skip further work when it is unchanged.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          description: Opaque identifier of the run.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Current status snapshot of the run.
+          headers:
+            ETag:
+              description: |
+                Opaque validator derived from `version`. Callers may send it back
+                via `If-None-Match` to receive `304 Not Modified` when nothing has
+                changed.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatus'
+              examples:
+                running:
+                  summary: Run in progress, one stage completed
+                  value:
+                    runId: 3f1c2a9e-8b7d-4c1e-9a2f-1d6e5b4c3a21
+                    version: 7
+                    currentStage: ENT-042
+                    lastCompletedStage: ENT-041
+                    attemptCounts:
+                      currentStageAttempts: 1
+                      totalAttempts: 3
+                    failureReason: null
+                    updatedAt: '2026-11-29T22:34:31Z'
+                failed:
+                  summary: Run failed at the current stage
+                  value:
+                    runId: 3f1c2a9e-8b7d-4c1e-9a2f-1d6e5b4c3a21
+                    version: 12
+                    currentStage: ENT-042
+                    lastCompletedStage: ENT-041
+                    attemptCounts:
+                      currentStageAttempts: 3
+                      totalAttempts: 5
+                    failureReason: Stage exceeded its retry budget.
+                    updatedAt: '2026-11-29T22:41:02Z'
+        '304':
+          description: |
+            Not modified. Returned when the caller supplies `If-None-Match` with a
+            validator matching the current `version`. The body is empty.
+        '404':
+          $ref: '#/components/responses/UnknownRun'
+        '409':
+          $ref: '#/components/responses/IllegalTransition'
+        '503':
+          $ref: '#/components/responses/DatastoreUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /runs/{runId}/status/history:
+    get:
+      operationId: getRunStatusHistory
+      summary: Get the ordered transition history of a run
+      description: |
+        Returns the ordered list of status transitions for a run. This is the
+        expensive call; consumers should only invoke it after observing a change
+        in the cheap `/runs/{runId}/status` snapshot's `version`.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          description: Opaque identifier of the run.
+          schema:
+            type: string
+            format: uuid
+        - name: sinceVersion
+          in: query
+          required: false
+          description: |
+            Return only transitions with `version` strictly greater than this
+            value. Omit to receive the full history.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of transitions to return, newest last.
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: Ordered transition history of the run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatusHistory'
+        '404':
+          $ref: '#/components/responses/UnknownRun'
+        '503':
+          $ref: '#/components/responses/DatastoreUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+components:
+  schemas:
+    RunStatus:
+      type: object
+      description: |
+        Cheap, operator-facing snapshot of a run's status. Contains no internal
+        worker implementation details.
+      required:
+        - runId
+        - version
+        - currentStage
+        - attemptCounts
+        - updatedAt
+      additionalProperties: false
+      properties:
+        runId:
+          type: string
+          format: uuid
+          description: Opaque identifier of the run.
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Monotonic version of this run's status. Increases by at least one on
+            every transition. Consumers use it to detect change without fetching
+            history.
+        currentStage:
+          type: string
+          nullable: true
+          description: |
+            Identifier of the stage the run is currently in, or null when the run
+            has not yet started or has reached a terminal state with no active
+            stage.
+        lastCompletedStage:
+          type: string
+          nullable: true
+          description: |
+            Identifier of the most recently completed stage, or null when no stage
+            has completed yet.
+        attemptCounts:
+          $ref: '#/components/schemas/AttemptCounts'
+        failureReason:
+          type: string
+          nullable: true
+          description: |
+            Human-readable reason for the most recent failure, or null when the
+            run has not failed. Present only when a failure has occurred.
+        updatedAt:
+          type: string
+          format: date-time
+          description: Timestamp of the most recent transition.
+    AttemptCounts:
+      type: object
+      description: Attempt counters for the run.
+      required:
+        - currentStageAttempts
+        - totalAttempts
+      additionalProperties: false
+      properties:
+        currentStageAttempts:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Number of attempts made at the current stage.
+        totalAttempts:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Total number of attempts made across all stages of the run.
+    RunStatusHistory:
+      type: object
+      description: Ordered transition history of a run.
+      required:
+        - runId
+        - transitions
+      additionalProperties: false
+      properties:
+        runId:
+          type: string
+          format: uuid
+        transitions:
+          type: array
+          items:
+            $ref: '#/components/schemas/RunStatusTransition'
+    RunStatusTransition:
+      type: object
+      description: A single recorded status transition.
+      required:
+        - version
+        - stage
+        - occurredAt
+      additionalProperties: false
+      properties:
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Monotonic version assigned to this transition.
+        stage:
+          type: string
+          nullable: true
+          description: Stage the run entered at this transition.
+        outcome:
+          type: string
+          nullable: true
+          enum:
+            - completed
+            - failed
+            - retried
+            - null
+          description: Outcome recorded for the stage at this transition, if any.
+        failureReason:
+          type: string
+          nullable: true
+          description: Failure reason recorded at this transition, if any.
+        occurredAt:
+          type: string
+          format: date-time
+          description: Timestamp of the transition.
+    Error:
+      type: object
+      description: Standard error envelope.
+      required:
+        - code
+        - message
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable error code.
+        message:
+          type: string
+          description: Human-readable error message.
+        details:
+          type: object
+          additionalProperties: true
+          description: Optional structured error details.
+  responses:
+    UnknownRun:
+      description: |
+        Unknown run. The requested `runId` does not correspond to any run known to
+        the service.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: UNKNOWN_RUN
+            message: No run exists with the requested identifier.
+    IllegalTransition:
+      description: |
+        Illegal transition. The requested operation is not permitted from the
+        run's current lifecycle state.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: ILLEGAL_TRANSITION
+            message: The run is not in a state that permits this transition.
+    DatastoreUnavailable:
+      description: |
+        Datastore unavailable. The service cannot currently read run status; the
+        caller may retry with backoff.
+      headers:
+        Retry-After:
+          description: Suggested number of seconds to wait before retrying.
+          schema:
+            type: integer
+            format: int32
+            minimum: 0
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: DATASTORE_UNAVAILABLE
+            message: Run status is temporarily unavailable.
+    UnexpectedError:
+      description: Unexpected server error.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: INTERNAL_ERROR
+            message: An unexpected error occurred.
