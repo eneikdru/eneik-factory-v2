@@ -1,0 +1,185 @@
+openapi: 3.0.3
+info:
+  title: Run Status Contract
+  version: 1.0.0
+  description: >
+    Shared, machine-readable contract for the operator run-status surface.
+    This document is a specification only. It is the single source of truth
+    that backend (BARCAN-TAG-02) and frontend (BARCAN-TAG-11) build against
+    in parallel. It intentionally exposes no internal worker implementation
+    details: only run identity, stage progression, attempt counts, failure
+    reason, and a monotonic version for cheap polling.
+servers:
+  - url: /
+    description: Same-origin relative base path
+paths:
+  /api/runs/{runId}/status:
+    get:
+      operationId: getRunStatus
+      summary: Get the current status of a run
+      description: >
+        Returns the current status snapshot for a single run. When no
+        transition has occurred since the caller's last observed version,
+        the response is cheap and carries the same monotonic version rather
+        than full history. History is never returned by this endpoint.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          description: Opaque run identifier.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+        - name: ifNoneMatchVersion
+          in: query
+          required: false
+          description: >
+            Optional client-held monotonic version. When supplied and equal
+            to the current version, the server MAY respond 304 Not Modified
+            with no body, keeping polling cheap.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+      responses:
+        '200':
+          description: Current run status snapshot.
+          headers:
+            ETag:
+              description: Opaque validator derived from the monotonic version.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatus'
+        '304':
+          description: >
+            No transition has occurred since ifNoneMatchVersion. No body is
+            returned; the client keeps its previously observed snapshot.
+        '400':
+          description: Malformed request (e.g. invalid runId or version).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Unknown run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: >
+            Illegal transition requested against the run's current lifecycle
+            state. Returned only by mutating endpoints; documented here so
+            consumers share one error vocabulary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Datastore unavailable; status cannot be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  schemas:
+    RunStatus:
+      type: object
+      description: >
+        Snapshot of a run's operator-visible status. Contains no internal
+        worker implementation details.
+      required:
+        - runId
+        - version
+        - state
+        - currentStage
+        - attemptCounts
+      additionalProperties: false
+      properties:
+        runId:
+          type: string
+          description: Opaque run identifier.
+          minLength: 1
+          maxLength: 128
+        version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >
+            Monotonic version of this run's status. Strictly increases on
+            every transition. Clients use it to poll cheaply and to detect
+            staleness; it is never reset for the lifetime of the run.
+        state:
+          type: string
+          description: >
+            Coarse lifecycle state of the run. Terminal values are `done`
+            and `failed`.
+          enum:
+            - pending
+            - running
+            - done
+            - failed
+        currentStage:
+          type: string
+          nullable: true
+          description: >
+            Identifier of the stage currently executing, or null when the
+            run is not in a running state.
+          maxLength: 128
+        lastCompletedStage:
+          type: string
+          nullable: true
+          description: >
+            Identifier of the most recently completed stage, or null when no
+            stage has completed yet.
+          maxLength: 128
+        attemptCounts:
+          type: object
+          description: >
+            Map of stage identifier to the number of attempts made for that
+            stage. Absent stages have zero attempts.
+          additionalProperties:
+            type: integer
+            format: int32
+            minimum: 0
+        failureReason:
+          type: string
+          nullable: true
+          description: >
+            Human-readable failure reason. Present only when state is
+            `failed`; null otherwise.
+          maxLength: 2048
+        updatedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: Timestamp of the last transition, if known.
+    ErrorResponse:
+      type: object
+      description: Uniform error envelope for all non-2xx responses.
+      required:
+        - code
+        - message
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable error code.
+          enum:
+            - UNKNOWN_RUN
+            - ILLEGAL_TRANSITION
+            - DATASTORE_UNAVAILABLE
+            - INVALID_REQUEST
+        message:
+          type: string
+          description: Human-readable error message.
+          maxLength: 2048
+        runId:
+          type: string
+          nullable: true
+          description: Run identifier the error relates to, when applicable.
+          maxLength: 128
