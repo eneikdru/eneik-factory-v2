@@ -1,40 +1,42 @@
--- Run and stage-transition history for durable resume, diagnosis and stall detection.
--- Single authoritative history: every stage transition is one row.
+-- Run and stage-transition history: single authoritative record for resume,
+-- diagnosis and stall detection.
+-- Version reserved by the orchestrator; do not renumber.
 
-CREATE TABLE run (
-    id                  UUID PRIMARY KEY,
-    status              VARCHAR(32) NOT NULL,
-    current_stage       VARCHAR(128),
-    last_success_stage  VARCHAR(128),
-    attempt             INTEGER NOT NULL DEFAULT 0,
-    last_heartbeat_at   TIMESTAMPTZ,
-    failure_reason      VARCHAR(64),
-    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT run_status_check CHECK (
-        status IN ('PENDING', 'RUNNING', 'SUCCEEDED', 'FAILED', 'STALLED')
-    ),
-    CONSTRAINT run_attempt_non_negative CHECK (attempt >= 0)
+CREATE TABLE IF NOT EXISTS orchestration_run (
+    run_id            VARCHAR(64)  NOT NULL,
+    status            VARCHAR(32)  NOT NULL,
+    current_stage     VARCHAR(128),
+    last_heartbeat_at TIMESTAMP WITH TIME ZONE,
+    failure_reason    VARCHAR(512),
+    created_at        TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at        TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    version           BIGINT       NOT NULL DEFAULT 0,
+    CONSTRAINT pk_orchestration_run PRIMARY KEY (run_id),
+    CONSTRAINT ck_orchestration_run_status
+        CHECK (status IN ('PENDING', 'RUNNING', 'FAILED', 'COMPLETED', 'STALLED'))
 );
 
-CREATE TABLE stage_transition (
-    id              BIGSERIAL PRIMARY KEY,
-    run_id          UUID NOT NULL REFERENCES run (id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS stage_transition (
+    transition_id   BIGINT       NOT NULL AUTO_INCREMENT,
+    run_id          VARCHAR(64)  NOT NULL,
     stage           VARCHAR(128) NOT NULL,
-    attempt         INTEGER NOT NULL,
-    outcome         VARCHAR(32) NOT NULL,
-    duration_millis BIGINT NOT NULL,
-    recorded_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT stage_transition_outcome_check CHECK (
-        outcome IN ('STARTED', 'SUCCEEDED', 'FAILED', 'SKIPPED')
-    ),
-    CONSTRAINT stage_transition_duration_non_negative CHECK (duration_millis >= 0),
-    CONSTRAINT stage_transition_attempt_non_negative CHECK (attempt >= 0),
-    CONSTRAINT stage_transition_unique_attempt UNIQUE (run_id, stage, attempt)
+    attempt         INTEGER      NOT NULL DEFAULT 1,
+    outcome         VARCHAR(32)  NOT NULL,
+    duration_millis BIGINT       NOT NULL,
+    occurred_at     TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT pk_stage_transition PRIMARY KEY (transition_id),
+    CONSTRAINT fk_stage_transition_run
+        FOREIGN KEY (run_id) REFERENCES orchestration_run (run_id),
+    CONSTRAINT ck_stage_transition_outcome
+        CHECK (outcome IN ('SUCCEEDED', 'FAILED', 'SKIPPED', 'ABORTED')),
+    CONSTRAINT ck_stage_transition_duration
+        CHECK (duration_millis >= 0)
 );
 
-CREATE INDEX stage_transition_run_recorded_idx
-    ON stage_transition (run_id, recorded_at);
+-- Resume reads the last successful stage for a run.
+CREATE INDEX IF NOT EXISTS ix_stage_transition_run_outcome
+    ON stage_transition (run_id, outcome, transition_id);
 
-CREATE INDEX run_status_heartbeat_idx
-    ON run (status, last_heartbeat_at);
+-- Stall detection scans runs by heartbeat age.
+CREATE INDEX IF NOT EXISTS ix_orchestration_run_heartbeat
+    ON orchestration_run (status, last_heartbeat_at);
