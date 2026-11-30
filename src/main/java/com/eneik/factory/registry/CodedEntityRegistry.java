@@ -1,76 +1,91 @@
 package com.eneik.factory.registry;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * Registry resolving coded entities (ENT-001..ENT-086) to their slot, tier and
- * weights. Lookup is keyed only by coded identifier; the registry holds no
- * real-name data. The backing map is built once and never mutated, so
- * concurrent readers always observe identical immutable results.
+ * Registry resolving coded entity identifiers to their slot, tier and weights.
+ *
+ * <p>Rigid designation (BARCAN-TAG-02): lookup is keyed only by coded identifiers
+ * ({@code ENT-0NN}). The registry holds no personal or real name data and exposes no
+ * accessor that could return one.
+ *
+ * <p>Thread safety: the backing map is built once at construction and never mutated
+ * afterwards, so concurrent readers always observe identical immutable results.
  */
 public final class CodedEntityRegistry {
 
-    public static final int ENTITY_COUNT = 86;
-    public static final int SLOT_COUNT = 13;
-
     private final Map<String, CodedEntity> byId;
 
-    private CodedEntityRegistry(Map<String, CodedEntity> byId) {
-        this.byId = Collections.unmodifiableMap(byId);
+    public CodedEntityRegistry(List<CodedEntity> entities) {
+        Objects.requireNonNull(entities, "entities");
+        Map<String, CodedEntity> index = new LinkedHashMap<>();
+        for (CodedEntity entity : entities) {
+            Objects.requireNonNull(entity, "entity");
+            CodedEntity previous = index.putIfAbsent(entity.entityId(), entity);
+            if (previous != null) {
+                throw new IllegalArgumentException("duplicate coded entity id: " + entity.entityId());
+            }
+        }
+        this.byId = Collections.unmodifiableMap(index);
     }
 
     /**
-     * Builds the canonical registry: ENT-001..ENT-086, each assigned a slot
-     * SLOT-00..SLOT-12 and a tier. Assignment is deterministic (index-derived)
-     * so the same coded id always resolves to the same record.
+     * Resolves a coded id. Never throws for an unknown id and never returns {@code null}.
      */
-    public static CodedEntityRegistry canonical() {
-        Map<String, CodedEntity> map = new LinkedHashMap<>();
-        for (int i = 1; i <= ENTITY_COUNT; i++) {
-            String entityId = formatEntityId(i);
-            String slotId = formatSlotId((i - 1) % SLOT_COUNT);
-            Tier tier = tierFor(i);
-            map.put(entityId, new CodedEntity(entityId, slotId, tier, tier.baseWeight(), tier.weightCeiling()));
+    public EntityResolution resolve(String codedId) {
+        if (codedId == null) {
+            return EntityResolution.notFound("");
         }
-        return new CodedEntityRegistry(map);
+        CodedEntity entity = byId.get(codedId);
+        return entity == null
+                ? EntityResolution.notFound(codedId)
+                : EntityResolution.found(codedId, entity);
     }
 
     /**
-     * Resolves a coded id. Unknown ids yield a not-found result rather than an
-     * exception or null dereference.
+     * Returns the set of all resolvable coded ids, sorted for deterministic enumeration.
      */
-    public EntityResolution resolve(String entityId) {
-        if (entityId == null) {
-            return EntityResolution.notFound();
-        }
-        CodedEntity entity = byId.get(entityId);
-        return entity == null ? EntityResolution.notFound() : EntityResolution.found(entity);
-    }
-
-    /** All resolvable coded ids, in ascending order. */
-    public Set<String> entityIds() {
+    public Set<String> resolvableIds() {
         return Collections.unmodifiableSet(new TreeSet<>(byId.keySet()));
     }
 
-    static String formatEntityId(int index) {
-        return String.format("ENT-%03d", index);
+    public int size() {
+        return byId.size();
     }
 
-    static String formatSlotId(int index) {
-        return String.format("SLOT-%02d", index);
-    }
-
-    private static Tier tierFor(int index) {
-        if (index <= 30) {
-            return Tier.T1;
+    /**
+     * Builds the canonical registry of ENT-001..ENT-086 across SLOT-00..SLOT-12.
+     *
+     * <p>Ids are assigned deterministically: entity {@code ENT-0NN} maps to
+     * {@code SLOT-0(NN mod 13)}. Tier and weights follow the three-tier model from the
+     * product brief: T3 base 5.0 / ceiling 8.0, T2 base 2.5 / ceiling 4.0,
+     * T1 base 1.0 / ceiling 1.5.
+     */
+    public static CodedEntityRegistry canonical() {
+        List<CodedEntity> entities = new ArrayList<>(86);
+        for (int n = 1; n <= 86; n++) {
+            String entityId = String.format("ENT-%03d", n);
+            String slotId = String.format("SLOT-%02d", (n - 1) % 13);
+            Tier tier = tierFor(n);
+            entities.add(new CodedEntity(entityId, slotId, tier, tier.baseWeight(), tier.weightCeiling()));
         }
-        if (index <= 60) {
+        return new CodedEntityRegistry(entities);
+    }
+
+    private static Tier tierFor(int n) {
+        if (n <= 29) {
+            return Tier.T3;
+        }
+        if (n <= 58) {
             return Tier.T2;
         }
-        return Tier.T3;
+        return Tier.T1;
     }
 }
