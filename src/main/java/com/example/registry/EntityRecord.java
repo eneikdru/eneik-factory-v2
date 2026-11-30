@@ -5,9 +5,8 @@ import java.util.Objects;
 /**
  * One ontology entity, identified by code only.
  *
- * <p>No real name is ever stored here: the record is the persisted, code-only
- * projection of a catalogue entry (Frege: the reference is the code, the sense
- * stays in the catalogue file).
+ * <p>There is intentionally no field for a human-readable name: the registry
+ * works on codes alone, so a real name can never be persisted downstream.
  */
 public final class EntityRecord {
 
@@ -23,35 +22,44 @@ public final class EntityRecord {
         this.maxWeight = maxWeight;
     }
 
-    public String getCode() {
+    public String code() {
         return code;
     }
 
-    public String getSlot() {
+    public String slot() {
         return slot;
     }
 
-    public double getBaseWeight() {
+    public double baseWeight() {
         return baseWeight;
     }
 
-    public double getMaxWeight() {
+    public double maxWeight() {
         return maxWeight;
     }
 
+    /**
+     * Effective weight under a runtime multiplier, clamped by the tier ceiling.
+     *
+     * <p>effective_weight = min(max_weight, base_weight * runtime_multiplier)
+     */
+    public double effectiveWeight(double runtimeMultiplier) {
+        return Math.min(maxWeight, baseWeight * runtimeMultiplier);
+    }
+
     @Override
-    public boolean equals(Object o) {
-        if (this == o) {
+    public boolean equals(Object other) {
+        if (this == other) {
             return true;
         }
-        if (!(o instanceof EntityRecord)) {
+        if (!(other instanceof EntityRecord)) {
             return false;
         }
-        EntityRecord other = (EntityRecord) o;
-        return code.equals(other.code)
-                && slot.equals(other.slot)
-                && Double.compare(baseWeight, other.baseWeight) == 0
-                && Double.compare(maxWeight, other.maxWeight) == 0;
+        EntityRecord that = (EntityRecord) other;
+        return code.equals(that.code)
+                && slot.equals(that.slot)
+                && Double.compare(baseWeight, that.baseWeight) == 0
+                && Double.compare(maxWeight, that.maxWeight) == 0;
     }
 
     @Override
@@ -61,7 +69,6 @@ public final class EntityRecord {
 
     @Override
     public String toString() {
-        return "EntityRecord{code=" + code + ", slot=" + slot
-                + ", baseWeight=" + baseWeight + ", maxWeight=" + maxWeight + '}';
+        return "EntityRecord{code=" + code + ", slot=" + slot + "}";
     }
 }
