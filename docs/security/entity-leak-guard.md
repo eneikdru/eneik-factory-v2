@@ -10,7 +10,7 @@ so the guard itself cannot become the leak.
 
 ```bash
 ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/entity_leak_guard.py src docs
+  python3 scripts/entity_leak_guard.py --root .
 ```
 
 Exit codes:
@@ -27,11 +27,11 @@ Never commit the plaintext. Hash it locally and append the digest:
 
 ```bash
 ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/hash_entity_name.py "Some Name"
+  python3 -c 'import hashlib,os,sys; print(hashlib.sha256((os.environ["ENTITY_LEAK_GUARD_SALT"]+sys.argv[1]).encode()).hexdigest())' "Some Name"
 ```
 
 Paste the resulting 64-character hex digest into
-`tools/entity_leak_blocklist.json` under `digests`.
+`docs/factory-2.0/blocked_hashes.json` under `blocked_hashes`.
 
 ## Salt handling
 
@@ -42,5 +42,10 @@ guard fails loudly with exit code 2 rather than silently passing.
 ## Verification
 
 ```bash
-python -m pytest tools/test_entity_leak_guard.py -q
+ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
+  python3 scripts/entity_leak_guard.py --root .
 ```
+
+A clean tree exits 0 and prints a `compared N hashes across M files ...`
+summary. A leak exits 1 and prints `LEAK <path>:<line> hash_prefix=<hex>`.
+A missing salt or a missing scan target exits 2.
