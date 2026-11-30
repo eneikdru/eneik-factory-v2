@@ -1,25 +1,88 @@
 name: CI
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
   push:
-    branches:
-      - main
+    branches: ['**']
+  pull_request:
 
 jobs:
-  backend-verification:
-    name: Backend Verification
+  build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up JDK 21
+      - name: Set up JDK
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '21'
 
-      - name: Run Maven tests
-        run: mvn clean test
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Entity leak guard (blocking gate)
+        id: leak_guard
+        shell: bash
+        run: |
+          set -uo pipefail
+          GUARD="scripts/entity_leak_guard.py"
+          REPORT="entity-leak-guard-report.json"
+          START_NS=$(date +%s%N)
+
+          if [ ! -f "$GUARD" ]; then
+            echo "::error::Leak guard script missing at $GUARD - failing closed."
+            echo "leak_guard_verdict=MISSING" >> "$GITHUB_OUTPUT"
+            echo "leak_guard_report=$REPORT" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          set +e
+          python3 "$GUARD" --report "$REPORT"
+          GUARD_CODE=$?
+          set -e
+
+          END_NS=$(date +%s%N)
+          DURATION_MS=$(( (END_NS - START_NS) / 1000000 ))
+
+          case "$GUARD_CODE" in
+            0)
+              VERDICT="PASS"
+              ;;
+            1)
+              VERDICT="BLOCKED"
+              ;;
+            *)
+              VERDICT="UNEXPECTED_EXIT_${GUARD_CODE}"
+              ;;
+          esac
+
+          echo "leak_guard_verdict=$VERDICT" >> "$GITHUB_OUTPUT"
+          echo "leak_guard_report=$REPORT" >> "$GITHUB_OUTPUT"
+          echo "leak_guard_duration_ms=$DURATION_MS" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## Entity Leak Guard"
+            echo ""
+            echo "- verdict: $VERDICT"
+            echo "- exit code: $GUARD_CODE"
+            echo "- duration: ${DURATION_MS} ms"
+            echo "- report: $REPORT"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$GUARD_CODE" -ne 0 ]; then
+            echo "::error::Entity leak guard blocked this change (exit $GUARD_CODE). See report: $REPORT"
+            exit "$GUARD_CODE"
+          fi
+
+      - name: Upload leak guard report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: entity-leak-guard-report
+          path: entity-leak-guard-report.json
+          if-no-files-found: warn
+
+      - name: Build and test
+        run: mvn -B verify
