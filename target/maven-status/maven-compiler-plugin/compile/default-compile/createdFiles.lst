@@ -1,0 +1,5 @@
+com/eneik/registry/EntityWeight.class
+com/eneik/registry/WeightModel.class
+com/eneik/registry/EntityTierRow.class
+com/eneik/registry/WeightModelValidationException.class
+com/eneik/registry/WeightTier.class
