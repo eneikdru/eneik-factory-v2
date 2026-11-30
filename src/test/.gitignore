@@ -1,0 +1,7 @@
+# Generated test artifacts must never be committed.
+# Nested ignore file: the root .gitignore is shared and must not be edited.
+/target/
+/build/
+/reports/
+*.log
+*.tmp
