@@ -1,50 +1,84 @@
 package com.eneik.factory.weight;
 
 /**
- * The single canonical calculator for effective weight.
+ * Single authoritative resolver for effective entity weight.
  *
- * <p>Contract:
- * <ul>
- *   <li>effective = min(tier.baseWeight * multiplier, tier.ceiling)</li>
- *   <li>a tier can never exceed its ceiling through any code path</li>
- *   <li>a negative or missing multiplier raises a typed validation error</li>
- *   <li>the same inputs always produce a bit-identical result</li>
- * </ul>
+ * <p>effective_weight = min(max_weight, base_weight * runtime_multiplier)
  *
- * <p>This class is stateless and therefore safe to share.
+ * <p>This is the only place in the backend where an effective weight is computed.
+ * Every ranking consumer must call this resolver so that all consumers receive the
+ * same defensible number for the same inputs.
  */
 public final class EffectiveWeightCalculator {
 
+    /** Which term decided the effective weight. */
+    public enum DecisionTerm {
+        /** The product base_weight * runtime_multiplier was below the cap. */
+        PRODUCT,
+        /** The cap max_weight was reached or exceeded by the product. */
+        CAP
+    }
+
+    /** Result of a resolution: the effective weight and the term that decided it. */
+    public record Resolution(double effectiveWeight, DecisionTerm decidedBy) {
+    }
+
     /**
-     * Computes the effective weight for a tier and a multiplier.
+     * Resolve the effective weight for a single entity.
      *
-     * @param tier       the tier whose base weight and ceiling apply; must not be null
-     * @param multiplier the positive multiplier; must not be null and must be &gt;= 0
-     * @return the clamped effective weight, never above {@code tier.ceiling()}
-     * @throws WeightValidationException if the tier is null, the multiplier is null,
-     *                                   or the multiplier is negative
+     * @param baseWeight        the tier base weight, must be finite and non-negative
+     * @param maxWeight         the tier hard ceiling, must be finite and non-negative
+     * @param runtimeMultiplier the runtime multiplier, must be finite and non-negative
+     * @return the effective weight and the term that decided it
+     * @throws WeightValidationException if any input is non-numeric, negative, NaN or infinite
      */
-    public double compute(Tier tier, Double multiplier) {
+    public Resolution resolve(double baseWeight, double maxWeight, double runtimeMultiplier) {
+        requireFiniteNonNegative("baseWeight", baseWeight);
+        requireFiniteNonNegative("maxWeight", maxWeight);
+        requireFiniteNonNegative("runtimeMultiplier", runtimeMultiplier);
+
+        double product = baseWeight * runtimeMultiplier;
+        if (Double.isNaN(product) || Double.isInfinite(product)) {
+            throw new WeightValidationException(
+                    WeightValidationException.Code.NON_FINITE_PRODUCT,
+                    "baseWeight * runtimeMultiplier overflowed to a non-finite value");
+        }
+
+        if (product >= maxWeight) {
+            return new Resolution(maxWeight, DecisionTerm.CAP);
+        }
+        return new Resolution(product, DecisionTerm.PRODUCT);
+    }
+
+    /**
+     * Convenience overload resolving against a tier's declared base and max weights.
+     *
+     * @throws WeightValidationException if the tier is null or any input is invalid
+     */
+    public Resolution resolve(Tier tier, double runtimeMultiplier) {
         if (tier == null) {
-            throw new WeightValidationException("tier", "tier must not be null");
+            throw new WeightValidationException(
+                    WeightValidationException.Code.MISSING_TIER,
+                    "tier must not be null");
         }
-        if (multiplier == null) {
-            throw new WeightValidationException("multiplier", "multiplier must not be null");
-        }
-        if (multiplier.isNaN() || multiplier.isInfinite()) {
-            throw new WeightValidationException("multiplier", "multiplier must be a finite number");
-        }
-        if (multiplier < 0.0d) {
-            throw new WeightValidationException("multiplier", "multiplier must not be negative");
-        }
+        return resolve(tier.baseWeight(), tier.maxWeight(), runtimeMultiplier);
+    }
 
-        double raw = tier.baseWeight() * multiplier;
-        double ceiling = tier.ceiling();
-
-        // A single clamp point: no caller can bypass the ceiling.
-        if (raw > ceiling) {
-            return ceiling;
+    private static void requireFiniteNonNegative(String name, double value) {
+        if (Double.isNaN(value)) {
+            throw new WeightValidationException(
+                    WeightValidationException.Code.NON_NUMERIC_INPUT,
+                    name + " must be a number, got NaN");
         }
-        return raw;
+        if (Double.isInfinite(value)) {
+            throw new WeightValidationException(
+                    WeightValidationException.Code.NON_FINITE_INPUT,
+                    name + " must be finite, got " + value);
+        }
+        if (value < 0.0d) {
+            throw new WeightValidationException(
+                    WeightValidationException.Code.NEGATIVE_INPUT,
+                    name + " must be non-negative, got " + value);
+        }
     }
 }
