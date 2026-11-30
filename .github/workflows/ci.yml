@@ -1,5 +1,8 @@
 name: CI
 
+# Entity leak guard: scans the repository for blocked entity names using
+# salted SHA-256 digests only. Fails the build on any hit.
+
 on:
   pull_request:
     types: [opened, synchronize, reopened]
