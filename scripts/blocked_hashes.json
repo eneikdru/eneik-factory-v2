@@ -1,4 +1,0 @@
-{
-  "_comment": "Blocked-name registry. Stores SHA-256 digests only; never plaintext names.",
-  "blocked_sha256": []
-}
