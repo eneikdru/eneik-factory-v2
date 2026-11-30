@@ -16,12 +16,27 @@ public final class EvidenceQuery {
      * window. Parameter 1 is the configuration version.
      */
     public static final String COMPLETE_WINDOW_DISPATCHES =
-            "SELECT a.attempt_id, a.task_identity, a.worker_id, a.config_version, "
-                    + "a.attempt_no, a.started_at, a.finished_at, a.duration_millis, a.outcome "
-                    + "FROM evidence_dispatch_attempt a "
-                    + "JOIN evidence_configuration_window w ON w.config_version = a.config_version "
-                    + "WHERE a.config_version = ? AND w.closed_at IS NOT NULL "
-                    + "ORDER BY a.started_at, a.attempt_no";
+            "SELECT a.id, t.task_identity, a.worker_id, w.configuration_version, "
+                    + "a.attempt_number, a.started_at, a.finished_at, a.duration_millis, a.outcome "
+                    + "FROM measurement_dispatch_attempt a "
+                    + "JOIN measurement_configuration_window w ON w.id = a.configuration_window_id "
+                    + "JOIN measurement_task_identity t ON t.id = a.task_identity_id "
+                    + "WHERE w.configuration_version = ? AND w.closed_at IS NOT NULL "
+                    + "ORDER BY a.started_at, a.attempt_number";
+
+    /**
+     * SQL selecting both arms of a Shadow A/B run. Parameter 1 is the
+     * correlation id. The task input reference is joined from the shared task
+     * identity, which is what proves both arms saw identical input.
+     */
+    public static final String AB_ARMS_BY_CORRELATION =
+            "SELECT o.correlation_id, o.ab_arm, o.dispatch_attempt_id, o.outcome, "
+                    + "t.task_input_ref "
+                    + "FROM measurement_ab_arm_outcome o "
+                    + "JOIN measurement_dispatch_attempt a ON a.id = o.dispatch_attempt_id "
+                    + "JOIN measurement_task_identity t ON t.id = a.task_identity_id "
+                    + "WHERE o.correlation_id = ? "
+                    + "ORDER BY o.ab_arm";
 
     private EvidenceQuery() {
     }

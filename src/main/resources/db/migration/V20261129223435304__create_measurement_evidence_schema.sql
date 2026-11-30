@@ -41,3 +41,21 @@ CREATE TABLE measurement_dispatch_attempt (
 CREATE INDEX ix_measurement_dispatch_attempt_correlation ON measurement_dispatch_attempt (correlation_id);
 CREATE INDEX ix_measurement_dispatch_attempt_task ON measurement_dispatch_attempt (task_identity_id);
 CREATE INDEX ix_measurement_dispatch_attempt_window ON measurement_dispatch_attempt (configuration_window_id);
+
+-- Shadow A/B arm outcomes. Both arms of one run share the correlation id; the
+-- task input reference is reached through the shared task identity, so the two
+-- arms are provably comparable on identical input.
+CREATE TABLE measurement_ab_arm_outcome (
+    id                  BIGSERIAL PRIMARY KEY,
+    correlation_id      VARCHAR(128) NOT NULL,
+    ab_arm              VARCHAR(16) NOT NULL,
+    dispatch_attempt_id BIGINT NOT NULL REFERENCES measurement_dispatch_attempt (id),
+    outcome             VARCHAR(16) NOT NULL,
+    recorded_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT uq_measurement_ab_arm_outcome UNIQUE (correlation_id, ab_arm),
+    CONSTRAINT ck_measurement_ab_arm_outcome_arm CHECK (ab_arm IN ('A', 'B')),
+    CONSTRAINT ck_measurement_ab_arm_outcome_outcome CHECK (outcome IN ('SUCCEEDED', 'FAILED', 'CANCELLED'))
+);
+
+CREATE INDEX ix_measurement_ab_arm_outcome_correlation ON measurement_ab_arm_outcome (correlation_id);
+CREATE INDEX ix_measurement_ab_arm_outcome_attempt ON measurement_ab_arm_outcome (dispatch_attempt_id);

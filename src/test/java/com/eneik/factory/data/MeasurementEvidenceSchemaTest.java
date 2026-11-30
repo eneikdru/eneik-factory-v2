@@ -53,11 +53,24 @@ class MeasurementEvidenceSchemaTest {
     @Test
     void shadowAbArmsShareCorrelationIdAndTaskInputReference() throws IOException {
         String sql = migrationSql();
-        assertTrue(sql.contains("correlation_id"), "attempt must store correlation id");
-        assertTrue(sql.contains("ab_arm"), "attempt must store the A/B arm");
+        assertTrue(sql.contains("create table measurement_ab_arm_outcome"),
+                "a dedicated relation must store per-arm A/B outcomes");
+        assertTrue(sql.contains("correlation_id"), "arm outcome must store the correlation id");
+        assertTrue(sql.contains("ab_arm"), "arm outcome must store which arm it is");
         assertTrue(sql.contains("task_input_ref"), "task identity must store the task input reference");
-        assertTrue(sql.contains("ix_measurement_dispatch_attempt_correlation"),
+        assertTrue(sql.contains("unique (correlation_id, ab_arm)"),
+                "each arm may appear at most once per correlation id");
+        assertTrue(sql.contains("references measurement_dispatch_attempt"),
+                "an arm outcome must reference the attempt that produced it");
+        assertTrue(sql.contains("ix_measurement_ab_arm_outcome_correlation"),
                 "correlation id must be indexed for arm pairing");
+    }
+
+    @Test
+    void abArmOutcomeIsTerminalOnly() throws IOException {
+        String sql = migrationSql();
+        assertTrue(sql.contains("check (outcome in ('succeeded', 'failed', 'cancelled'))"),
+                "an A/B arm outcome must be terminal, never pending or requeued");
     }
 
     @Test
