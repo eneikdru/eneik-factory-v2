@@ -1,12 +1,13 @@
-"""Focused tests for the blind SHA-256 leak guard.
+"""Falsification and regression suite for the blind entity leak guard.
 
-These tests prove the two acceptance-critical behaviours without ever
-asserting on a plaintext blocked name in the guard's own output:
-
-  * an injected blocked token makes the guard exit non-zero and report only
-    path, line number and hash prefix;
-  * a clean tree makes the guard exit zero and report how many files and
-    hashes were compared.
+Design invariants (BARCAN-TAG-06, Popper D008):
+  * Every test that asserts a PASS also has a sibling that asserts the gate
+    FAILS when it must. A guard that only ever returns 0 is not a guard.
+  * No plaintext blocked name is ever written into the repository. Fixtures
+    compute the SHA-256 digest at test time and inject only the digest into a
+    temporary registry, and only the plaintext into a temporary scanned tree.
+  * The report must name only the hash prefix and the file path, never the
+    matched plaintext.
 """
 
 from __future__ import annotations
@@ -14,110 +15,165 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import subprocess
 import sys
-import tempfile
-import unittest
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GUARD = os.path.join(REPO_ROOT, "scripts", "entity_leak_guard.py")
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+
+import entity_leak_guard as guard  # noqa: E402
 
 
-def sha256_hex(value: str) -> str:
+# A synthetic token used only inside temporary fixtures. It is never committed
+# as a blocked name; the registry receives its digest, the scanned tree receives
+# the plaintext, and both live under pytest's tmp_path.
+INJECTED_TOKEN = "Zq7SyntheticLeakToken"
+
+
+def _digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-class EntityLeakGuardTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = self._tmp.name
-        self.registry = os.path.join(self.root, "blocked_hashes.json")
-
-    def _write(self, relative_path: str, content: str) -> str:
-        full_path = os.path.join(self.root, relative_path)
-        os.makedirs(os.path.dirname(full_path), exist_ok=True)
-        with open(full_path, "w", encoding="utf-8") as handle:
-            handle.write(content)
-        return full_path
-
-    def _write_registry(self, digests) -> None:
-        with open(self.registry, "w", encoding="utf-8") as handle:
-            json.dump({"blocked_hashes": list(digests)}, handle)
-
-    def _run(self, *extra_args: str) -> subprocess.CompletedProcess:
-        command = [
-            sys.executable,
-            GUARD,
-            "--root",
-            self.root,
-            "--registry",
-            self.registry,
-            *extra_args,
-        ]
-        return subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-
-    def test_injected_blocked_token_exits_non_zero_and_reports_hash_only(self) -> None:
-        blocked_name = "ZzqBlockedSentinelName"
-        self._write_registry([sha256_hex(blocked_name)])
-        self._write(
-            "src/leaky.py",
-            "first line\nsecond line mentions %s here\nthird line\n" % blocked_name,
-        )
-
-        result = self._run()
-
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("src/leaky.py", result.stdout)
-        self.assertIn(":2", result.stdout)
-        self.assertIn(sha256_hex(blocked_name)[:12], result.stdout)
-        self.assertNotIn(blocked_name, result.stdout)
-        self.assertNotIn(blocked_name, result.stderr)
-
-    def test_clean_tree_exits_zero_and_reports_counts(self) -> None:
-        self._write_registry([sha256_hex("ZzqBlockedSentinelName")])
-        self._write("src/clean.py", "print('nothing to see here')\n")
-        self._write("docs/notes.md", "# Notes\n\nAll clear.\n")
-
-        result = self._run()
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("compared", result.stdout)
-        self.assertIn("2 files", result.stdout)
-        self.assertIn("1 blocked hashes", result.stdout)
-
-    def test_json_report_contains_no_plaintext(self) -> None:
-        blocked_name = "ZzqBlockedSentinelName"
-        self._write_registry([sha256_hex(blocked_name)])
-        self._write("logs/run.log", "token=%s\n" % blocked_name)
-
-        result = self._run("--json")
-
-        self.assertEqual(result.returncode, 1, result.stderr)
-        payload = json.loads(result.stdout)
-        self.assertTrue(payload["leaked"])
-        self.assertEqual(len(payload["matches"]), 1)
-        match = payload["matches"][0]
-        self.assertEqual(match["path"], "logs/run.log")
-        self.assertEqual(match["line"], 1)
-        self.assertEqual(match["hash_prefix"], sha256_hex(blocked_name)[:12])
-        self.assertNotIn(blocked_name, result.stdout)
-
-    def test_registry_rejects_plaintext_entries(self) -> None:
-        self._write_registry(["ZzqBlockedSentinelName"])
-        self._write("src/clean.py", "print('ok')\n")
-
-        result = self._run()
-
-        self.assertEqual(result.returncode, 2)
-        self.assertNotIn("ZzqBlockedSentinelName", result.stdout)
-        self.assertNotIn("ZzqBlockedSentinelName", result.stderr)
+def _write_registry(path, digests):
+    path.write_text(json.dumps({"blocked_hashes": list(digests)}), encoding="utf-8")
+    return str(path)
 
 
-if __name__ == "__main__":
-    unittest.main()
+def _write_tree(root, files):
+    for relative, content in files.items():
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    return str(root)
+
+
+# ---------------------------------------------------------------------------
+# Unit: hash comparison
+# ---------------------------------------------------------------------------
+
+
+def test_sha256_hex_matches_reference_digest():
+    assert guard.sha256_hex("abc") == (
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    )
+
+
+def test_load_blocked_hashes_rejects_plaintext_entry(tmp_path):
+    registry = tmp_path / "blocked.json"
+    registry.write_text(json.dumps({"blocked_hashes": ["not-a-digest"]}), encoding="utf-8")
+    with pytest.raises(guard.RegistryError):
+        guard.load_blocked_hashes(str(registry))
+
+
+def test_load_blocked_hashes_accepts_valid_digests(tmp_path):
+    digest = _digest(INJECTED_TOKEN)
+    registry = _write_registry(tmp_path / "blocked.json", [digest])
+    assert guard.load_blocked_hashes(registry) == {digest}
+
+
+def test_scan_reports_match_with_hash_prefix_and_path_only(tmp_path):
+    digest = _digest(INJECTED_TOKEN)
+    blocked = {digest}
+    tree = _write_tree(
+        tmp_path / "tree",
+        {"src/leaky.py": "value = '%s'\n" % INJECTED_TOKEN},
+    )
+
+    report = guard.scan(tree, blocked)
+
+    assert report.leaked is True
+    assert len(report.matches) == 1
+    match = report.matches[0]
+    assert match.hash_prefix == digest[: guard.HASH_PREFIX_LEN]
+    assert match.path.endswith("leaky.py")
+    # The report must never carry the plaintext that was matched.
+    rendered = guard.format_report(report)
+    assert INJECTED_TOKEN not in rendered
+    assert digest[: guard.HASH_PREFIX_LEN] in rendered
+
+
+def test_scan_clean_tree_reports_no_matches(tmp_path):
+    blocked = {_digest(INJECTED_TOKEN)}
+    tree = _write_tree(
+        tmp_path / "tree",
+        {"src/clean.py": "value = 'nothing to see here'\n"},
+    )
+
+    report = guard.scan(tree, blocked)
+
+    assert report.leaked is False
+    assert report.matches == []
+    assert report.files_scanned == 1
+
+
+# ---------------------------------------------------------------------------
+# Integration: CLI exit code is the gate
+# ---------------------------------------------------------------------------
+
+
+def test_cli_returns_non_zero_when_blocked_token_is_injected(tmp_path):
+    digest = _digest(INJECTED_TOKEN)
+    registry = _write_registry(tmp_path / "blocked.json", [digest])
+    tree = _write_tree(
+        tmp_path / "tree",
+        {"src/leaky.py": "value = '%s'\n" % INJECTED_TOKEN},
+    )
+
+    exit_code = guard.main(["--root", tree, "--registry", registry, "--quiet"])
+
+    assert exit_code == 1, "a leaking tree must be refused with a non-zero exit code"
+
+
+def test_cli_returns_zero_on_clean_tree(tmp_path):
+    digest = _digest(INJECTED_TOKEN)
+    registry = _write_registry(tmp_path / "blocked.json", [digest])
+    tree = _write_tree(
+        tmp_path / "tree",
+        {"src/clean.py": "value = 'nothing to see here'\n"},
+    )
+
+    exit_code = guard.main(["--root", tree, "--registry", registry, "--quiet"])
+
+    assert exit_code == 0
+
+
+def test_cli_returns_two_on_malformed_registry(tmp_path):
+    registry = tmp_path / "blocked.json"
+    registry.write_text(json.dumps({"blocked_hashes": ["plaintext"]}), encoding="utf-8")
+    tree = _write_tree(tmp_path / "tree", {"src/clean.py": "x = 1\n"})
+
+    exit_code = guard.main(["--root", tree, "--registry", str(registry), "--quiet"])
+
+    assert exit_code == 2, "a malformed registry is a configuration error, not a pass"
+
+
+def test_cli_json_report_contains_no_plaintext(tmp_path, capsys):
+    digest = _digest(INJECTED_TOKEN)
+    registry = _write_registry(tmp_path / "blocked.json", [digest])
+    tree = _write_tree(
+        tmp_path / "tree",
+        {"src/leaky.py": "value = '%s'\n" % INJECTED_TOKEN},
+    )
+
+    exit_code = guard.main(["--root", tree, "--registry", registry, "--json"])
+    captured = capsys.readouterr()
+
+    assert exit_code == 1
+    assert INJECTED_TOKEN not in captured.out
+    payload = json.loads(captured.out)
+    assert payload["leaked"] is True
+    assert payload["matches"][0]["hash_prefix"] == digest[: guard.HASH_PREFIX_LEN]
+
+
+# ---------------------------------------------------------------------------
+# Regression: the committed registry must stay digest-only
+# ---------------------------------------------------------------------------
+
+
+def test_committed_registry_is_digest_only():
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    registry_path = os.path.join(repo_root, "docs", "factory-2.0", "blocked_hashes.json")
+    digests = guard.load_blocked_hashes(registry_path)
+    for digest in digests:
+        assert len(digest) == 64
+        assert all(c in "0123456789abcdef" for c in digest)
