@@ -1,0 +1,12 @@
+{
+  "tiers": {
+    "T3": { "base_weight": 5.0, "max_weight": 8.0 },
+    "T2": { "base_weight": 2.5, "max_weight": 4.0 },
+    "T1": { "base_weight": 1.0, "max_weight": 1.5 }
+  },
+  "entities": [
+    { "code": "EWO-01", "tier": "T3" },
+    { "code": "EWO-02", "tier": "T2" },
+    { "code": "EWO-03", "tier": "T1" }
+  ]
+}
