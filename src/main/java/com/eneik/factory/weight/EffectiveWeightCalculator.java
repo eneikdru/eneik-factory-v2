@@ -1,47 +1,51 @@
 package com.eneik.factory.weight;
 
 /**
- * The single canonical calculator for effective weight.
+ * Canonical effective-weight calculator.
  *
- * <p>Contract:
+ * <p>Single rigid entry point for computing an entity's effective weight. Every
+ * caller must go through {@link #compute(Tier, double, Double)} so that no tier
+ * can escape its ceiling through any code path.
+ *
+ * <p>Ceilings (hard invariants):
  * <ul>
- *   <li>effective = min(tier.baseWeight * multiplier, tier.ceiling)</li>
- *   <li>a tier can never exceed its ceiling through any code path</li>
- *   <li>a negative or missing multiplier raises a typed validation error</li>
- *   <li>the same inputs always produce a bit-identical result</li>
+ *   <li>T3: base 5.0, ceiling 8.0</li>
+ *   <li>T2: base 2.5, ceiling 4.0</li>
+ *   <li>T1: base 1.0, ceiling 1.5</li>
  * </ul>
- *
- * <p>This class is stateless and therefore safe to share.
  */
 public final class EffectiveWeightCalculator {
 
+    private EffectiveWeightCalculator() {
+    }
+
     /**
-     * Computes the effective weight for a tier and a multiplier.
+     * Computes the effective weight for the given tier and multiplier.
      *
-     * @param tier       the tier whose base weight and ceiling apply; must not be null
-     * @param multiplier the positive multiplier; must not be null and must be &gt;= 0
-     * @return the clamped effective weight, never above {@code tier.ceiling()}
-     * @throws WeightValidationException if the tier is null, the multiplier is null,
-     *                                   or the multiplier is negative
+     * @param tier       the weight tier; must not be {@code null}
+     * @param baseWeight the tier base weight; must be finite and non-negative
+     * @param multiplier the multiplier; must be non-null, finite and non-negative
+     * @return the effective weight, clamped to the tier ceiling
+     * @throws WeightValidationException if any input is missing or invalid
      */
-    public double compute(Tier tier, Double multiplier) {
+    public static double compute(Tier tier, double baseWeight, Double multiplier) {
         if (tier == null) {
-            throw new WeightValidationException("tier", "tier must not be null");
+            throw new WeightValidationException("tier must not be null");
+        }
+        if (!Double.isFinite(baseWeight) || baseWeight < 0.0d) {
+            throw new WeightValidationException(
+                    "baseWeight must be finite and non-negative, was: " + baseWeight);
         }
         if (multiplier == null) {
-            throw new WeightValidationException("multiplier", "multiplier must not be null");
+            throw new WeightValidationException("multiplier must not be null");
         }
-        if (multiplier.isNaN() || multiplier.isInfinite()) {
-            throw new WeightValidationException("multiplier", "multiplier must be a finite number");
-        }
-        if (multiplier < 0.0d) {
-            throw new WeightValidationException("multiplier", "multiplier must not be negative");
+        if (!Double.isFinite(multiplier) || multiplier < 0.0d) {
+            throw new WeightValidationException(
+                    "multiplier must be finite and non-negative, was: " + multiplier);
         }
 
-        double raw = tier.baseWeight() * multiplier;
+        double raw = baseWeight * multiplier;
         double ceiling = tier.ceiling();
-
-        // A single clamp point: no caller can bypass the ceiling.
         if (raw > ceiling) {
             return ceiling;
         }
