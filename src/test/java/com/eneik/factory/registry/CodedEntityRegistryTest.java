@@ -48,6 +48,13 @@ class CodedEntityRegistryTest {
     }
 
     @Test
+    void entityIdsViewIsUnmodifiable() {
+        Set<String> ids = registry.entityIds();
+        org.junit.jupiter.api.Assertions.assertThrows(
+                UnsupportedOperationException.class, () -> ids.add("ENT-999"));
+    }
+
+    @Test
     void concurrentReadsReturnIdenticalImmutableResults() throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(4);
         try {
