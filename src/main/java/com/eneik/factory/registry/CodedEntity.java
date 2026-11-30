@@ -3,12 +3,8 @@ package com.eneik.factory.registry;
 import java.util.Objects;
 
 /**
- * Immutable registry record for a single coded entity.
- *
- * <p>The coded id (ENT-001..ENT-086) is the rigid designator: it is the only
- * identifier exposed by this type. No personal or real-name field exists here
- * by construction, so downstream weighting and ranking code has no path to a
- * real name.</p>
+ * A coded ontology entity. Carries only coded identifiers and weights; it has no
+ * field that could hold a real or personal name (rigid designator, BARCAN-TAG-02).
  */
 public final class CodedEntity {
 
@@ -16,14 +12,14 @@ public final class CodedEntity {
     private final String slotId;
     private final Tier tier;
     private final double baseWeight;
-    private final double weightCeiling;
+    private final double effectiveWeight;
 
-    public CodedEntity(String entityId, String slotId, Tier tier, double baseWeight, double weightCeiling) {
+    public CodedEntity(String entityId, String slotId, Tier tier, double baseWeight, double effectiveWeight) {
         this.entityId = Objects.requireNonNull(entityId, "entityId");
         this.slotId = Objects.requireNonNull(slotId, "slotId");
         this.tier = Objects.requireNonNull(tier, "tier");
         this.baseWeight = baseWeight;
-        this.weightCeiling = weightCeiling;
+        this.effectiveWeight = effectiveWeight;
     }
 
     public String entityId() {
@@ -42,34 +38,34 @@ public final class CodedEntity {
         return baseWeight;
     }
 
-    public double weightCeiling() {
-        return weightCeiling;
+    public double effectiveWeight() {
+        return effectiveWeight;
     }
 
     @Override
-    public boolean equals(Object o) {
-        if (this == o) {
+    public boolean equals(Object other) {
+        if (this == other) {
             return true;
         }
-        if (!(o instanceof CodedEntity)) {
+        if (!(other instanceof CodedEntity)) {
             return false;
         }
-        CodedEntity other = (CodedEntity) o;
-        return entityId.equals(other.entityId)
-                && slotId.equals(other.slotId)
-                && tier == other.tier
-                && Double.compare(baseWeight, other.baseWeight) == 0
-                && Double.compare(weightCeiling, other.weightCeiling) == 0;
+        CodedEntity that = (CodedEntity) other;
+        return Double.compare(baseWeight, that.baseWeight) == 0
+                && Double.compare(effectiveWeight, that.effectiveWeight) == 0
+                && entityId.equals(that.entityId)
+                && slotId.equals(that.slotId)
+                && tier == that.tier;
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(entityId, slotId, tier, baseWeight, weightCeiling);
+        return Objects.hash(entityId, slotId, tier, baseWeight, effectiveWeight);
     }
 
     @Override
     public String toString() {
         return "CodedEntity{" + entityId + ", slot=" + slotId + ", tier=" + tier
-                + ", baseWeight=" + baseWeight + ", weightCeiling=" + weightCeiling + '}';
+                + ", base=" + baseWeight + ", effective=" + effectiveWeight + '}';
     }
 }

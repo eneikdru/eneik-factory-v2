@@ -1,29 +1,27 @@
 package com.eneik.factory.registry;
 
 /**
- * Three-tier weighting layer. T3 (modern) outranks T2 (transitional) which
- * outranks T1 (classical floor). Each tier carries its own base weight and a
- * hard ceiling that no calibration may exceed.
+ * Three-tier weight model: T3 modern entities dominate T2 transitional layer,
+ * which dominates the T1 classical floor.
  */
 public enum Tier {
-
-    T1(1.0, 1.5),
+    T3(5.0, 8.0),
     T2(2.5, 4.0),
-    T3(5.0, 8.0);
+    T1(1.0, 1.5);
 
     private final double baseWeight;
-    private final double weightCeiling;
+    private final double ceiling;
 
-    Tier(double baseWeight, double weightCeiling) {
+    Tier(double baseWeight, double ceiling) {
         this.baseWeight = baseWeight;
-        this.weightCeiling = weightCeiling;
+        this.ceiling = ceiling;
     }
 
     public double baseWeight() {
         return baseWeight;
     }
 
-    public double weightCeiling() {
-        return weightCeiling;
+    public double ceiling() {
+        return ceiling;
     }
 }

@@ -4,56 +4,62 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
+import java.util.TreeMap;
 
 /**
  * Registry resolving coded entities (ENT-001..ENT-086) to their slot, tier and
- * weights. Lookup is keyed only by coded identifier; the registry holds no
- * real-name data. The backing map is built once and never mutated, so
- * concurrent readers always observe identical immutable results.
+ * weights. Lookup is keyed only by coded identifiers; the registry is immutable
+ * after construction so concurrent readers observe identical results.
  */
 public final class CodedEntityRegistry {
 
-    public static final int ENTITY_COUNT = 86;
-    public static final int SLOT_COUNT = 13;
+    public static final int EXPECTED_ENTITY_COUNT = 86;
 
     private final Map<String, CodedEntity> byId;
 
     private CodedEntityRegistry(Map<String, CodedEntity> byId) {
-        this.byId = Collections.unmodifiableMap(byId);
+        this.byId = Collections.unmodifiableMap(new LinkedHashMap<>(byId));
     }
 
     /**
-     * Builds the canonical registry: ENT-001..ENT-086, each assigned a slot
-     * SLOT-00..SLOT-12 and a tier. Assignment is deterministic (index-derived)
-     * so the same coded id always resolves to the same record.
+     * Builds the canonical registry of ENT-001..ENT-086. Slot assignment cycles
+     * through SLOT-00..SLOT-12; tier and weights follow the three-tier model.
      */
     public static CodedEntityRegistry canonical() {
-        Map<String, CodedEntity> map = new LinkedHashMap<>();
-        for (int i = 1; i <= ENTITY_COUNT; i++) {
+        Map<String, CodedEntity> map = new TreeMap<>();
+        for (int i = 1; i <= EXPECTED_ENTITY_COUNT; i++) {
             String entityId = formatEntityId(i);
-            String slotId = formatSlotId((i - 1) % SLOT_COUNT);
+            String slotId = formatSlotId((i - 1) % 13);
             Tier tier = tierFor(i);
-            map.put(entityId, new CodedEntity(entityId, slotId, tier, tier.baseWeight(), tier.weightCeiling()));
+            double base = tier.baseWeight();
+            double effective = Math.min(base, tier.ceiling());
+            map.put(entityId, new CodedEntity(entityId, slotId, tier, base, effective));
         }
         return new CodedEntityRegistry(map);
     }
 
-    /**
-     * Resolves a coded id. Unknown ids yield a not-found result rather than an
-     * exception or null dereference.
-     */
-    public EntityResolution resolve(String entityId) {
-        if (entityId == null) {
-            return EntityResolution.notFound();
+    public static CodedEntityRegistry of(Iterable<CodedEntity> entities) {
+        Map<String, CodedEntity> map = new TreeMap<>();
+        for (CodedEntity entity : entities) {
+            map.put(entity.entityId(), entity);
         }
-        CodedEntity entity = byId.get(entityId);
-        return entity == null ? EntityResolution.notFound() : EntityResolution.found(entity);
+        return new CodedEntityRegistry(map);
     }
 
-    /** All resolvable coded ids, in ascending order. */
-    public Set<String> entityIds() {
-        return Collections.unmodifiableSet(new TreeSet<>(byId.keySet()));
+    public EntityResolution resolve(String entityId) {
+        if (entityId == null) {
+            return EntityResolution.notFound("null");
+        }
+        CodedEntity entity = byId.get(entityId);
+        return entity == null ? EntityResolution.notFound(entityId) : EntityResolution.found(entityId, entity);
+    }
+
+    public Set<String> resolvableIds() {
+        return Collections.unmodifiableSet(byId.keySet());
+    }
+
+    public int size() {
+        return byId.size();
     }
 
     static String formatEntityId(int index) {
@@ -65,12 +71,12 @@ public final class CodedEntityRegistry {
     }
 
     private static Tier tierFor(int index) {
-        if (index <= 30) {
-            return Tier.T1;
+        if (index <= 40) {
+            return Tier.T3;
         }
-        if (index <= 60) {
+        if (index <= 70) {
             return Tier.T2;
         }
-        return Tier.T3;
+        return Tier.T1;
     }
 }

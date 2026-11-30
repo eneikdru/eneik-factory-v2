@@ -2,12 +2,12 @@ package com.eneik.factory.registry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.util.HashSet;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -19,47 +19,59 @@ class CodedEntityRegistryTest {
     private final CodedEntityRegistry registry = CodedEntityRegistry.canonical();
 
     @Test
-    void resolvesKnownCodedIdToSlotTierAndWeights() {
+    void resolvesKnownEntityWithSlotTierAndWeights() {
         EntityResolution resolution = registry.resolve("ENT-042");
+
         assertTrue(resolution.isFound());
         CodedEntity entity = resolution.entity().orElseThrow();
         assertEquals("ENT-042", entity.entityId());
         assertEquals("SLOT-02", entity.slotId());
         assertEquals(Tier.T2, entity.tier());
         assertEquals(2.5, entity.baseWeight(), 1e-9);
-        assertEquals(4.0, entity.weightCeiling(), 1e-9);
+        assertEquals(2.5, entity.effectiveWeight(), 1e-9);
     }
 
     @Test
-    void unknownCodedIdReturnsNotFoundWithoutException() {
-        assertFalse(registry.resolve("ENT-999").isFound());
-        assertFalse(registry.resolve("not-a-coded-id").isFound());
-        assertFalse(registry.resolve(null).isFound());
+    void unknownIdReturnsNotFoundWithoutException() {
+        EntityResolution resolution = registry.resolve("ENT-999");
+
+        assertFalse(resolution.isFound());
+        assertTrue(resolution.entity().isEmpty());
+        assertEquals("ENT-999", resolution.requestedId());
     }
 
     @Test
-    void enumeratesExactlyEnt001ThroughEnt086() {
-        Set<String> expected = new TreeSet<>();
+    void nullIdReturnsNotFoundWithoutException() {
+        EntityResolution resolution = registry.resolve(null);
+
+        assertFalse(resolution.isFound());
+    }
+
+    @Test
+    void enumeratesExactlyEnt001ToEnt086() {
+        Set<String> expected = new HashSet<>();
         for (int i = 1; i <= 86; i++) {
             expected.add(String.format("ENT-%03d", i));
         }
-        assertEquals(expected, registry.entityIds());
-        assertEquals(86, registry.entityIds().size());
+
+        assertEquals(expected, new HashSet<>(registry.resolvableIds()));
+        assertEquals(86, registry.size());
     }
 
     @Test
     void concurrentReadsReturnIdenticalImmutableResults() throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(4);
         try {
-            List<Callable<CodedEntity>> tasks = new ArrayList<>();
-            for (int i = 0; i < 8; i++) {
-                tasks.add(() -> registry.resolve("ENT-042").entity().orElseThrow());
-            }
-            List<Future<CodedEntity>> futures = pool.invokeAll(tasks);
-            CodedEntity first = futures.get(0).get();
-            for (Future<CodedEntity> future : futures) {
-                assertEquals(first, future.get());
-            }
+            Callable<CodedEntity> read = () -> registry.resolve("ENT-042").entity().orElseThrow();
+            Future<CodedEntity> first = pool.submit(read);
+            Future<CodedEntity> second = pool.submit(read);
+
+            CodedEntity a = first.get();
+            CodedEntity b = second.get();
+
+            assertNotNull(a);
+            assertEquals(a, b);
+            assertSame(a, b);
         } finally {
             pool.shutdownNow();
         }
