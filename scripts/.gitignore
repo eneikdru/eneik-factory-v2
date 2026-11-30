@@ -1,0 +1,3 @@
+# Local verification artifacts produced by scripts/verify.sh
+verify-run.log
+entity-leak-guard.log
