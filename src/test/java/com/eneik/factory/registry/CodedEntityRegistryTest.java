@@ -38,13 +38,24 @@ class CodedEntityRegistryTest {
     }
 
     @Test
-    void enumeratesExactlyEnt001ThroughEnt086() {
-        Set<String> expected = new TreeSet<>();
+    void resolvesExactlyEnt001ThroughEnt086() {
+        Set<String> resolved = new TreeSet<>();
         for (int i = 1; i <= 86; i++) {
-            expected.add(String.format("ENT-%03d", i));
+            String codedId = String.format("ENT-%03d", i);
+            EntityResolution resolution = registry.resolve(codedId);
+            assertTrue(resolution.isFound(), "expected " + codedId + " to resolve");
+            resolved.add(resolution.entity().orElseThrow().entityId());
         }
-        assertEquals(expected, registry.entityIds());
-        assertEquals(86, registry.entityIds().size());
+        assertEquals(86, resolved.size());
+        assertFalse(registry.resolve("ENT-087").isFound());
+    }
+
+    @Test
+    void malformedCodedIdsAreRejectedWithoutThrowing() {
+        assertFalse(registry.resolve("ENT-1").isFound());
+        assertFalse(registry.resolve("ENT-0001").isFound());
+        assertFalse(registry.resolve("ent-042").isFound());
+        assertFalse(registry.resolve("").isFound());
     }
 
     @Test
