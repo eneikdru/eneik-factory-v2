@@ -1,36 +1,34 @@
 package com.eneik.factory.weight;
 
 /**
- * Rigid designation of the three weight tiers.
+ * Weight tier with its rigid base weight.
  *
- * <p>Each tier carries its base weight and its hard ceiling. These are the
- * only authoritative values in the system: any other place that needs a tier
- * ceiling must read it from here, never re-declare it.
+ * <p>Each constant fixes the base weight for that tier. The base weight is part
+ * of the tier's identity and must not be redefined elsewhere.
  */
 public enum Tier {
 
-    /** Classical floor: base 1.0, hard ceiling 1.5. */
-    T1(1.0d, 1.5d),
+    /** Modern entities: base 5.0, ceiling 8.0. */
+    T3(5.0d),
 
     /** Transitional layer: base 2.5, ceiling 4.0. */
-    T2(2.5d, 4.0d),
+    T2(2.5d),
 
-    /** Modern entities: base 5.0, ceiling 8.0. */
-    T3(5.0d, 8.0d);
+    /** Classical floor: base 1.0, hard ceiling 1.5. */
+    T1(1.0d);
 
     private final double baseWeight;
-    private final double ceiling;
 
-    Tier(double baseWeight, double ceiling) {
+    Tier(double baseWeight) {
         this.baseWeight = baseWeight;
-        this.ceiling = ceiling;
     }
 
+    /**
+     * Returns the fixed base weight for this tier.
+     *
+     * @return the base weight
+     */
     public double baseWeight() {
         return baseWeight;
-    }
-
-    public double ceiling() {
-        return ceiling;
     }
 }

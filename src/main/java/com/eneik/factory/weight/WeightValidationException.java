@@ -1,23 +1,22 @@
 package com.eneik.factory.weight;
 
 /**
- * Typed validation error raised when effective-weight input is not usable.
+ * Typed validation error raised when effective-weight input is invalid.
  *
- * <p>This is deliberately a checked-style, explicit signal: invalid input is
- * never silently clamped and never persisted.
+ * <p>This exception is the only rejection channel for the weight calculator.
+ * Callers must not swallow it; it signals that no value was computed and
+ * therefore nothing may be persisted.
  */
 public class WeightValidationException extends RuntimeException {
 
     private static final long serialVersionUID = 1L;
 
-    private final String field;
-
-    public WeightValidationException(String field, String message) {
+    /**
+     * Creates a validation error with the given message.
+     *
+     * @param message human-readable description of the invalid input
+     */
+    public WeightValidationException(String message) {
         super(message);
-        this.field = field;
-    }
-
-    public String field() {
-        return field;
     }
 }
