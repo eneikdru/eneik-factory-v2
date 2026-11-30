@@ -1,8 +1,6 @@
 package com.eneik.factory.retrieval;
 
-/**
- * Raised when retrieval telemetry cannot be persisted or read.
- */
+/** Raised when a retrieval decision cannot be persisted. */
 public class RetrievalTelemetryException extends RuntimeException {
 
     public RetrievalTelemetryException(String message, Throwable cause) {
