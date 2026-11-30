@@ -1,25 +1,33 @@
 name: CI
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
   push:
-    branches:
-      - main
+  pull_request:
 
 jobs:
-  backend-verification:
-    name: Backend Verification
+  build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '21'
+          cache: maven
 
-      - name: Run Maven tests
-        run: mvn clean test
+      - name: Entity leak guard (blocking)
+        run: python3 scripts/entity_leak_guard.py --root . --blocked docs/factory-2.0/blocked_hashes.json --log build/entity-leak-guard.log
+
+      - name: Build and test
+        run: mvn -B -ntp verify
+
+      - name: Upload leak guard log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: entity-leak-guard-log
+          path: build/entity-leak-guard.log
+          if-no-files-found: warn
