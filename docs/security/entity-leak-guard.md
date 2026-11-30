@@ -1,46 +1,35 @@
-# Blind SHA-256 Entity Leak Guard
+# Entity Leak Guard
 
-## Purpose
+The entity leak guard is a blind SHA-256 scanner that detects blocked
+names in any scanned artefact without the guard itself ever holding or
+printing a plaintext blocked name.
 
-Prevent real entity names from leaking into code, prompts, logs, or context.
-The guard is *blind*: it stores only salted SHA-256 digests of blocked names,
-so the guard itself cannot become the leak.
+## How it works
 
-## Usage
+- `docs/factory-2.0/blocked_hashes.json` holds only pre-computed SHA-256
+  hashes of blocked names. Plaintext names are never stored here.
+- `scripts/entity_leak_guard.py` walks every configured surface (source,
+  prompts, logs, context bundles) with a single implementation, hashes
+  each token, and compares it against the blocked set.
+- On a match the guard reports only the file path, line number and a
+  short hash prefix. It never echoes the matched token.
 
-```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/entity_leak_guard.py src docs
-```
-
-Exit codes:
+## Exit codes
 
 | Code | Meaning |
 |------|---------|
-| 0 | Clean scan; prints `scanned N artifact(s), 0 leaks`. |
-| 1 | At least one blocked digest matched; prints `LEAK <path>:<line> digest=<sha256>`. |
-| 2 | Configuration or target error (missing salt, missing target, plaintext blocklist entry). |
+| 0 | Clean tree; report states files scanned and hashes compared |
+| 1 | At least one blocked hash found (blocking) |
+| 2 | Configuration or usage error |
 
-## Adding a blocked name
+## Usage
 
-Never commit the plaintext. Hash it locally and append the digest:
-
-```bash
-ENTITY_LEAK_GUARD_SALT="$SHARED_SALT" \
-  python tools/hash_entity_name.py "Some Name"
+```sh
+python3 scripts/entity_leak_guard.py
+python3 scripts/entity_leak_guard.py --root src --root docs
 ```
 
-Paste the resulting 64-character hex digest into
-`tools/entity_leak_blocklist.json` under `digests`.
+## CI gate
 
-## Salt handling
-
-The salt is a secret and is supplied via the `ENTITY_LEAK_GUARD_SALT`
-environment variable (or `--salt`). It is never committed. Without a salt the
-guard fails loudly with exit code 2 rather than silently passing.
-
-## Verification
-
-```bash
-python -m pytest tools/test_entity_leak_guard.py -q
-```
+The guard runs as a blocking step in `.github/workflows/ci.yml`. A
+non-zero exit fails the build.
