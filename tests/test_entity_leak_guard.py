@@ -1,123 +1,162 @@
-"""Focused tests for the blind SHA-256 leak guard.
+"""Falsification tests for the blind SHA-256 entity leak guard.
 
-These tests prove the two acceptance-critical behaviours without ever
-asserting on a plaintext blocked name in the guard's own output:
-
-  * an injected blocked token makes the guard exit non-zero and report only
-    path, line number and hash prefix;
-  * a clean tree makes the guard exit zero and report how many files and
-    hashes were compared.
+Each test names the claim it tries to break. The blocked token used here is
+synthetic and lives only inside the test process; the guard itself is never
+handed a plaintext name.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import os
 import subprocess
 import sys
-import tempfile
-import unittest
+from pathlib import Path
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GUARD = os.path.join(REPO_ROOT, "scripts", "entity_leak_guard.py")
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+GUARD = REPO_ROOT / "scripts" / "entity_leak_guard.py"
+
+SYNTHETIC_TOKEN = "synthetic_blocked_entity_5b2d3caf"
 
 
-def sha256_hex(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+def _digest(token: str) -> str:
+    return hashlib.sha256(token.strip().lower().encode("utf-8")).hexdigest()
 
 
-class EntityLeakGuardTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = self._tmp.name
-        self.registry = os.path.join(self.root, "blocked_hashes.json")
+def _write_blocked(tmp_path: Path, tokens: list[str]) -> Path:
+    table = tmp_path / "blocked_hashes.json"
+    table.write_text(
+        json.dumps({"blocked_hashes": [_digest(t) for t in tokens]}),
+        encoding="utf-8",
+    )
+    return table
 
-    def _write(self, relative_path: str, content: str) -> str:
-        full_path = os.path.join(self.root, relative_path)
-        os.makedirs(os.path.dirname(full_path), exist_ok=True)
-        with open(full_path, "w", encoding="utf-8") as handle:
-            handle.write(content)
-        return full_path
 
-    def _write_registry(self, digests) -> None:
-        with open(self.registry, "w", encoding="utf-8") as handle:
-            json.dump({"blocked_hashes": list(digests)}, handle)
-
-    def _run(self, *extra_args: str) -> subprocess.CompletedProcess:
-        command = [
+def _run(table: Path, surface: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
             sys.executable,
-            GUARD,
-            "--root",
-            self.root,
-            "--registry",
-            self.registry,
-            *extra_args,
-        ]
-        return subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            check=False,
+            str(GUARD),
+            "--blocked-hashes",
+            str(table),
+            "--surface",
+            str(surface),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_injected_blocked_token_exits_non_zero(tmp_path: Path) -> None:
+    """Claim: a file containing a blocked token makes the guard fail."""
+    table = _write_blocked(tmp_path, [SYNTHETIC_TOKEN])
+    surface = tmp_path / "surface"
+    surface.mkdir()
+    (surface / "leaky.txt").write_text(
+        f"harmless line\nvalue = {SYNTHETIC_TOKEN}\n", encoding="utf-8"
+    )
+
+    result = _run(table, surface)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "leaky.txt:2:" in result.stdout
+    assert _digest(SYNTHETIC_TOKEN)[:12] in result.stdout
+
+
+def test_clean_tree_exits_zero_and_reports_counts(tmp_path: Path) -> None:
+    """Claim: a clean tree passes and the report states what was compared."""
+    table = _write_blocked(tmp_path, [SYNTHETIC_TOKEN])
+    surface = tmp_path / "surface"
+    surface.mkdir()
+    (surface / "clean.txt").write_text("nothing to see here\n", encoding="utf-8")
+
+    result = _run(table, surface)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "files_scanned=1" in result.stdout
+    assert "hashes_compared=1" in result.stdout
+    assert "matches=0" in result.stdout
+
+
+def test_guard_never_emits_plaintext_blocked_name(tmp_path: Path) -> None:
+    """Claim: neither the guard source nor its output carries a plaintext name."""
+    table = _write_blocked(tmp_path, [SYNTHETIC_TOKEN])
+    surface = tmp_path / "surface"
+    surface.mkdir()
+    (surface / "leaky.txt").write_text(SYNTHETIC_TOKEN + "\n", encoding="utf-8")
+
+    result = _run(table, surface)
+
+    assert result.returncode == 1
+    assert SYNTHETIC_TOKEN not in result.stdout
+    assert SYNTHETIC_TOKEN not in result.stderr
+    assert SYNTHETIC_TOKEN not in GUARD.read_text(encoding="utf-8")
+
+
+def test_single_implementation_covers_all_surfaces(tmp_path: Path) -> None:
+    """Claim: code, prompts, logs and context bundles share one scanner."""
+    table = _write_blocked(tmp_path, [SYNTHETIC_TOKEN])
+    for surface_name in ("code", "prompts", "logs", "context"):
+        surface = tmp_path / surface_name
+        surface.mkdir()
+        (surface / "artefact.txt").write_text(
+            f"{surface_name} {SYNTHETIC_TOKEN}\n", encoding="utf-8"
         )
 
-    def test_injected_blocked_token_exits_non_zero_and_reports_hash_only(self) -> None:
-        blocked_name = "ZzqBlockedSentinelName"
-        self._write_registry([sha256_hex(blocked_name)])
-        self._write(
-            "src/leaky.py",
-            "first line\nsecond line mentions %s here\nthird line\n" % blocked_name,
-        )
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(GUARD),
+            "--blocked-hashes",
+            str(table),
+            "--surface",
+            str(tmp_path / "code"),
+            "--surface",
+            str(tmp_path / "prompts"),
+            "--surface",
+            str(tmp_path / "logs"),
+            "--surface",
+            str(tmp_path / "context"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
-        result = self._run()
-
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("src/leaky.py", result.stdout)
-        self.assertIn(":2", result.stdout)
-        self.assertIn(sha256_hex(blocked_name)[:12], result.stdout)
-        self.assertNotIn(blocked_name, result.stdout)
-        self.assertNotIn(blocked_name, result.stderr)
-
-    def test_clean_tree_exits_zero_and_reports_counts(self) -> None:
-        self._write_registry([sha256_hex("ZzqBlockedSentinelName")])
-        self._write("src/clean.py", "print('nothing to see here')\n")
-        self._write("docs/notes.md", "# Notes\n\nAll clear.\n")
-
-        result = self._run()
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("compared", result.stdout)
-        self.assertIn("2 files", result.stdout)
-        self.assertIn("1 blocked hashes", result.stdout)
-
-    def test_json_report_contains_no_plaintext(self) -> None:
-        blocked_name = "ZzqBlockedSentinelName"
-        self._write_registry([sha256_hex(blocked_name)])
-        self._write("logs/run.log", "token=%s\n" % blocked_name)
-
-        result = self._run("--json")
-
-        self.assertEqual(result.returncode, 1, result.stderr)
-        payload = json.loads(result.stdout)
-        self.assertTrue(payload["leaked"])
-        self.assertEqual(len(payload["matches"]), 1)
-        match = payload["matches"][0]
-        self.assertEqual(match["path"], "logs/run.log")
-        self.assertEqual(match["line"], 1)
-        self.assertEqual(match["hash_prefix"], sha256_hex(blocked_name)[:12])
-        self.assertNotIn(blocked_name, result.stdout)
-
-    def test_registry_rejects_plaintext_entries(self) -> None:
-        self._write_registry(["ZzqBlockedSentinelName"])
-        self._write("src/clean.py", "print('ok')\n")
-
-        result = self._run()
-
-        self.assertEqual(result.returncode, 2)
-        self.assertNotIn("ZzqBlockedSentinelName", result.stdout)
-        self.assertNotIn("ZzqBlockedSentinelName", result.stderr)
+    assert result.returncode == 1
+    assert "files_scanned=4" in result.stdout
+    assert "matches=4" in result.stdout
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_malformed_hash_table_fails_closed(tmp_path: Path) -> None:
+    """Claim: an untrusted hash table blocks instead of silently passing."""
+    table = tmp_path / "blocked_hashes.json"
+    table.write_text(json.dumps({"blocked_hashes": ["not-a-digest"]}), encoding="utf-8")
+    surface = tmp_path / "surface"
+    surface.mkdir()
+    (surface / "clean.txt").write_text("clean\n", encoding="utf-8")
+
+    result = _run(table, surface)
+
+    assert result.returncode == 2
+    assert "not-a-digest" not in result.stdout
+
+
+@pytest.mark.parametrize("token", [SYNTHETIC_TOKEN, SYNTHETIC_TOKEN.upper()])
+@pytest.mark.parametrize("surface_name", ["code", "prompts", "logs", "context"])
+def test_every_surface_is_detected(
+    tmp_path: Path, token: str, surface_name: str
+) -> None:
+    """Claim: normalisation does not create a blind spot per surface."""
+    table = _write_blocked(tmp_path, [SYNTHETIC_TOKEN])
+    surface = tmp_path / surface_name
+    surface.mkdir()
+    (surface / "artefact.txt").write_text(token + "\n", encoding="utf-8")
+
+    result = _run(table, surface)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert token not in result.stdout
