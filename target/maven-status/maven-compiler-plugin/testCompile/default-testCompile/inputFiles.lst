@@ -1,0 +1,9 @@
+/workspace/src/test/java/com/eneik/factory/orchestration/EngineResumeIntegrationTest.java
+/workspace/src/test/java/com/eneik/factory/orchestration/IllegalTransitionException.java
+/workspace/src/test/java/com/eneik/factory/orchestration/OperatorSurfaceE2ETest.java
+/workspace/src/test/java/com/eneik/factory/orchestration/OrchestrationEngine.java
+/workspace/src/test/java/com/eneik/factory/orchestration/RunEvent.java
+/workspace/src/test/java/com/eneik/factory/orchestration/RunState.java
+/workspace/src/test/java/com/eneik/factory/orchestration/RunStateMachine.java
+/workspace/src/test/java/com/eneik/factory/orchestration/StateMachineTest.java
+/workspace/src/test/java/com/eneik/factory/orchestration/Transition.java
