@@ -176,6 +176,12 @@
     border-radius: var(--radius-sm);
   }
 
+  .controls select:focus-visible,
+  .status-error button:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
   .status {
     display: flex;
     align-items: center;
@@ -215,6 +221,12 @@
   @keyframes spin {
     to {
       transform: rotate(360deg);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .spinner {
+      animation: none;
     }
   }
 
