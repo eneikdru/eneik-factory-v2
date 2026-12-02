@@ -1,0 +1,48 @@
+{
+  "epics": [
+    {
+      "existingEpicId": "d7d54914-5f29-49cb-b164-cfd118137a92",
+      "title": "Restore main-branch CI green via falsification harness",
+      "jtbd": "When the main branch CI is red because failing or conflicted reviews block merges, I want the failing tests and their underlying services repaired and verified in Docker Maven, so that main is reliably green and the team can merge again without guessing.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complicated",
+      "sixSigmaMetric": "Failing/conflicted reviews on main reduced from 2 to 0 and mvn test exit code 0 in Docker Maven",
+      "tocConstraintRef": "Red main-branch CI blocking all merges (2 failing reviews)",
+      "sourceIndex": 0,
+      "requirements": [
+        "R1: Reproduce the current failures by running mvn test against the real existing test classes and record the exact failing assertions/build errors",
+        "R2: Diagnose each failure to its root cause in the underlying service or assertion, distinguishing genuine product defects from stale or incorrect test expectations",
+        "R3: Repair the underlying services and/or assertions so the failing tests pass without deleting or disabling legitimate coverage",
+        "R4: Verify the full suite is clean by running mvn test inside Docker Maven, matching the CI environment",
+        "R5: Confirm main-branch CI returns to green with zero failing/conflicted reviews and no regression introduced by the repair"
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Diagnose and repair failing main-branch tests and services",
+          "roleTag": "BARCAN-TAG-02",
+          "jtbd": "When implementing the CI-green restoration for this epic, I want to reproduce the failing mvn test run, trace each failure to its service or assertion root cause, and patch the existing code directly, so that the epic outcome of a green main branch is achieved.",
+          "acceptanceCriteria": "Given the repository at current main, When mvn test is run, Then every previously failing test class is identified by name with its exact assertion or build error recorded.\nGiven a diagnosed failure, When the underlying service or assertion is repaired, Then the test passes without being deleted, skipped, or weakened.\nGiven the repaired code, When mvn test runs inside Docker Maven, Then the build exits 0 with no failing tests.\nGiven the repair is committed, When CI runs on the branch, Then the failing/conflicted review count is 0.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Unknown root cause of the 2 failing reviews",
+          "sixSigmaMetric": "All previously failing tests pass; mvn test exit code 0 in Docker Maven",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R2", "R3", "R4", "R5"]
+        },
+        {
+          "title": "Verify CI-green restoration across the test pyramid",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When verifying the CI-green restoration for this epic, I want targeted regression coverage around the repaired services and assertions, so that the same failure class is caught before merge in future.",
+          "acceptanceCriteria": "Given the repaired services, When unit tests for the affected pure logic run, Then they pass and assert the corrected behaviour.\nGiven the repaired data/API flows, When integration tests run against the real persistence layer, Then they pass and cover the previously failing path.\nGiven the full suite, When mvn test runs in Docker Maven, Then it exits 0 and no test is skipped or disabled to achieve green.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Regression risk of the same failure class recurring",
+          "sixSigmaMetric": "Zero skipped/disabled tests; full suite green in Docker Maven",
+          "hasUi": false,
+          "requirementRefs": ["R3", "R4", "R5"]
+        }
+      ]
+    }
+  ]
+}
