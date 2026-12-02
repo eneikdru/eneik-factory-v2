@@ -25,7 +25,7 @@ import org.junit.jupiter.api.Test;
 class PoolEvidenceMigrationContractTest {
 
     private static final String MIGRATION_PATH =
-            "db/migration/V20261129223435304__create_pool_evidence_tables.sql";
+            "db/migration/V20261129223435304__create_measurement_evidence_tables.sql";
 
     private static String ddl;
 
@@ -107,7 +107,7 @@ class PoolEvidenceMigrationContractTest {
 
     @Test
     void migrationUsesTheReservedVersionAndIsSingleFile() {
-        assertEquals("V20261129223435304__create_pool_evidence_tables.sql",
+        assertEquals("V20261129223435304__create_measurement_evidence_tables.sql",
                 MIGRATION_PATH.substring(MIGRATION_PATH.lastIndexOf('/') + 1),
                 "migration must use the orchestrator-reserved version");
     }
