@@ -1,0 +1,33 @@
+{
+  "epics": [
+    {
+      "existingEpicId": null,
+      "title": "Restore main-branch CI green via falsification harness",
+      "jtbd": "When the main branch CI is red because MainBranchTestSuite fails, I want a targeted falsification harness that reproduces and repairs the failing assertions and underlying services, so that main is reliably green and future regressions of the same class are caught before merge.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "clear",
+      "sixSigmaMetric": "Main-branch CI pass rate for MainBranchTestSuite restored to 100% over 10 consecutive Docker Maven runs, with zero flaky re-runs.",
+      "tocConstraintRef": "Main-branch CI pipeline (MainBranchTestSuite) is the bottleneck blocking all downstream merges.",
+      "sourceIndex": 0,
+      "requirements": [
+        "R1: Construct a targeted falsification harness that deterministically reproduces the MainBranchTestSuite failures on main, isolating each failing assertion to its root cause in the existing services.",
+        "R2: Repair the failing test assertions and the underlying existing services they exercise, then verify a clean green run in Docker Maven and restore main-branch CI to green without introducing new data schema, API contract, or UI layers."
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Falsification harness and repair of MainBranchTestSuite failures",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When implementing the CI-green restoration for this epic, I want a targeted falsification harness that reproduces each MainBranchTestSuite failure and a minimal repair of the offending assertions and services, so that main-branch CI is verifiably green in Docker Maven.",
+          "acceptanceCriteria": "Given the current main branch, When the falsification harness is run, Then it deterministically reproduces every MainBranchTestSuite failure and attributes each to a specific assertion or service defect.\nGiven a reproduced failure, When the offending assertion or underlying service is repaired, Then the harness transitions from red to green for that case and no previously passing case regresses.\nGiven the full repaired suite, When `mvn -B verify` is executed inside the project Docker build image, Then MainBranchTestSuite passes with zero failures and zero errors.\nGiven the repaired branch, When CI runs on the pushed branch, Then the main-branch CI workflow reports green and no new schema, API contract, or UI files were added.",
+          "leanValue": "essential",
+          "cynefinDomain": "clear",
+          "tocConstraintRef": "MainBranchTestSuite red state blocking the CI pipeline.",
+          "sixSigmaMetric": "100% of reproduced MainBranchTestSuite failures repaired with zero regressions in the Docker Maven verify run.",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R2"]
+        }
+      ]
+    }
+  ]
+}
