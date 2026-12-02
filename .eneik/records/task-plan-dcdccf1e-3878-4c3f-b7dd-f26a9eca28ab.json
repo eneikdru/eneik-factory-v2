@@ -1,0 +1,38 @@
+{
+  "epics": [
+    {
+      "existingEpicId": "d7d54914-5f29-49cb-b164-cfd118137a92",
+      "title": "Restore main-branch CI green via falsification harness",
+      "jtbd": "When the main branch CI is red because MainBranchTestSuite fails, I want a targeted falsification harness that reproduces and repairs the failing assertions and underlying services, so that main is reliably green and future regressions of the same class are caught before merge.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complicated",
+      "sixSigmaMetric": "100% pass rate on mvn test in Docker Maven across all existing test suites",
+      "tocConstraintRef": "Main-branch CI build and test failure gate (18 failing/conflicted reviews)",
+      "sourceIndex": 0,
+      "requirements": [
+        "R1: Diagnose all failing tests, build errors, and conflicted classes or migrations in the repository using mvn test without inventing non-existent test classes.",
+        "R2: Repair the failing test assertions and underlying Java services or configuration conflicts causing the CI failures.",
+        "R3: Verify the full build and test suite pass cleanly in Docker Maven to restore main-branch CI to green."
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Diagnose and repair failing mvn test suite in Docker Maven",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When implementing the falsification harness repair for this epic, I want to diagnose and fix the failing existing tests, build errors, and underlying services via mvn test in Docker Maven, so that main-branch CI is restored to green.",
+          "acceptanceCriteria": "Given the main branch has failing tests or build errors, When mvn test is executed against the existing test suite, Then all failing assertions, compilation errors, and service defects are diagnosed and repaired without inventing non-existent test classes.\nGiven the repaired services and test assertions, When the full build and test suite is run inside Docker Maven, Then mvn test exits with status 0 and zero test failures or errors.\nGiven the CI workflow in .github/workflows/ci.yml, When the changes are verified against existing compliance and entity-leak boundaries, Then main-branch CI passes cleanly.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Failing mvn test assertions and build/migration conflicts blocking CI",
+          "sixSigmaMetric": "0 failing or errored tests out of total existing test suite in Docker Maven",
+          "hasUi": false,
+          "requirementRefs": [
+            "R1",
+            "R2",
+            "R3"
+          ]
+        }
+      ]
+    }
+  ]
+}
