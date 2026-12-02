@@ -1,0 +1,38 @@
+{
+  "epics": [
+    {
+      "existingEpicId": "d7d54914-5f29-49cb-b164-cfd118137a92",
+      "title": "Restore main-branch CI green via falsification harness",
+      "jtbd": "When the main branch CI is red because MainBranchTestSuite fails, I want a targeted falsification harness that reproduces and repairs the failing assertions and underlying services, so that main is reliably green and future regressions of the same class are caught before merge.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complicated",
+      "sixSigmaMetric": "100% pass rate on mvn test across all main-branch suites with 0 failing or conflicted builds",
+      "tocConstraintRef": "Main branch CI red gate blocking merges across 21 failing/conflicted reviews",
+      "sourceIndex": 0,
+      "requirements": [
+        "R1: Diagnose all failing tests, compilation errors, and conflicted build artifacts causing main-branch CI failure by running mvn test against existing repository test suites without inventing non-existent test classes.",
+        "R2: Repair the underlying Java/Spring Boot services, configuration or migration conflicts, and failing test assertions across src/main and src/test so all existing tests pass.",
+        "R3: Verify a clean full build and test pass in Docker Maven (mvn test) and restore main-branch CI to green."
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Diagnose and repair failing main-branch tests and services",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When implementing the falsification harness repair for this epic, I want to diagnose failing mvn test suites, fix broken underlying services and assertions, and verify a clean Docker Maven build, so that main-branch CI is restored to green.",
+          "acceptanceCriteria": "Given the main branch has failing tests or build errors in mvn test, When the falsification diagnosis runs against existing repository test suites without inventing new test classes, Then every root cause in underlying services, configurations, or test assertions is identified and patched.\nGiven the underlying services and test assertions are repaired, When mvn test is executed in a clean Docker Maven environment, Then all existing test suites compile and pass with zero failures and zero errors.\nGiven all tests pass cleanly in Docker Maven, When the patch is validated against CI checks, Then main-branch CI is restored to green without adding new data schemas, API contracts, or UI layers.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Failing assertions and build/service regressions blocking mvn test execution",
+          "sixSigmaMetric": "0 failed or errored tests out of total executed mvn test suite in Docker Maven",
+          "hasUi": false,
+          "requirementRefs": [
+            "R1",
+            "R2",
+            "R3"
+          ]
+        }
+      ]
+    }
+  ]
+}
