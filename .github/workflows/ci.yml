@@ -8,8 +8,32 @@ on:
       - main
 
 jobs:
+  entity-leak-guard:
+    name: Entity Leak Guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run Entity Leak Guard
+        env:
+          ENTITY_LEAK_GUARD_DISABLED: ${{ vars.ENTITY_LEAK_GUARD_DISABLED || 'false' }}
+        run: |
+          if [ "$ENTITY_LEAK_GUARD_DISABLED" = "true" ]; then
+            echo "::warning::Entity leak guard is temporarily disabled in configuration; anonymisation is unenforced."
+            exit 0
+          fi
+          set -o pipefail
+          python3 scripts/entity_leak_guard.py | tee leak-guard.log
+
   backend-verification:
     name: Backend Verification
+    needs: entity-leak-guard
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
