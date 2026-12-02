@@ -1,0 +1,47 @@
+{
+  "epics": [
+    {
+      "existingEpicId": null,
+      "title": "Restore main-branch CI green via targeted falsification harness for telemetry and internal services",
+      "jtbd": "When the factory's main branch CI is red because TelemetryMetricsServiceTest and InternalServiceTest fail, I want a targeted falsification harness that reproduces the failures and drives repairs to the tests and underlying services, so that main-branch CI is reliably green and the factory can merge work again.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complicated",
+      "sixSigmaMetric": "Main-branch CI pass rate = 100% over 10 consecutive runs; zero failing tests in TelemetryMetricsServiceTest and InternalServiceTest",
+      "tocConstraintRef": "Red main-branch CI blocking all merges (merge-throughput bottleneck)",
+      "sourceIndex": 0,
+      "requirements": [
+        "R1: Reproduce the two failing test suites (TelemetryMetricsServiceTest, InternalServiceTest) deterministically in a Docker Maven run and capture the exact failure signatures",
+        "R2: Repair the underlying services (TelemetryMetricsService, InternalService) so their behaviour matches the intended contract exercised by the tests, without introducing new schema, API, or UI layers",
+        "R3: Repair or correct the failing test assertions where the tests themselves encode an incorrect expectation, keeping the tests meaningful rather than weakened",
+        "R4: Verify the full suite passes cleanly in Docker Maven and confirm main-branch CI is restored to green"
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Build falsification harness and patch TelemetryMetricsService/InternalService plus failing tests",
+          "roleTag": "BARCAN-TAG-02",
+          "jtbd": "When implementing the CI repair for this epic, I want a targeted falsification harness that reproduces both failing suites and drives minimal service and test-assertion fixes, so that main-branch CI is restored to green without adding new layers.",
+          "acceptanceCriteria": "Given the current main branch, When the targeted falsification harness runs TelemetryMetricsServiceTest and InternalServiceTest in Docker Maven, Then both failures are reproduced deterministically with captured signatures.\nGiven the reproduced failures, When TelemetryMetricsService and InternalService are patched (and test assertions corrected where they encode wrong expectations), Then both suites pass without weakening their assertions.\nGiven the patched code, When the full Docker Maven build runs, Then all tests pass and no new schema, API contract, or UI files are introduced.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Root-cause isolation of the two failing suites",
+          "sixSigmaMetric": "Both target suites pass in Docker Maven with zero assertion deletions that reduce coverage",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R2", "R3"]
+        },
+        {
+          "title": "Verify full-suite green and CI restoration for the repaired services",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When verifying the CI repair for this epic, I want the full test pyramid exercised in Docker Maven, so that the epic's outcome of a reliably green main branch is confirmed end-to-end.",
+          "acceptanceCriteria": "Given the patched services and tests, When the full Docker Maven test suite runs, Then all unit tests including TelemetryMetricsServiceTest and InternalServiceTest pass.\nGiven the repaired code, When the CI workflow executes on the branch, Then the pipeline completes green with no skipped or ignored target tests.\nGiven repeated runs, When the suite is executed multiple times, Then results are stable and non-flaky for the two repaired suites.",
+          "leanValue": "essential",
+          "cynefinDomain": "clear",
+          "tocConstraintRef": "Confirmation that the merge-blocking CI failure is cleared",
+          "sixSigmaMetric": "Full Docker Maven suite green across 3 consecutive runs with zero flaky failures",
+          "hasUi": false,
+          "requirementRefs": ["R4"]
+        }
+      ]
+    }
+  ]
+}
