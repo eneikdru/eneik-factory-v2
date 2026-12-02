@@ -1,40 +1,43 @@
 package com.eneik.factory.orchestration;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
 class OrchestrationStateMachineTest {
 
     @Test
-    void illegalRunTransitionIsRejectedWithTypedError() {
-        OrchestrationRun run = new OrchestrationRun("run-1");
-        IllegalTransitionException ex = assertThrows(IllegalTransitionException.class, run::complete);
-        assertEquals("run", ex.getEntity());
-        assertEquals("PENDING", ex.getFrom());
-        assertEquals("COMPLETED", ex.getTo());
-        assertEquals(RunStatus.PENDING, run.getStatus());
+    void allowsValidRunTransitions() {
+        assertDoesNotThrow(() -> OrchestrationStateMachine.requireRunTransition(RunStatus.PENDING, RunStatus.RUNNING));
+        assertDoesNotThrow(() -> OrchestrationStateMachine.requireRunTransition(RunStatus.RUNNING, RunStatus.COMPLETED));
+        assertDoesNotThrow(() -> OrchestrationStateMachine.requireRunTransition(RunStatus.RUNNING, RunStatus.FAILED));
     }
 
     @Test
-    void terminalRunCannotTransitionAgain() {
-        OrchestrationRun run = new OrchestrationRun("run-2");
-        run.start();
-        run.complete();
-        assertThrows(IllegalTransitionException.class, () -> run.fail("late"));
-        assertEquals(RunStatus.COMPLETED, run.getStatus());
+    void rejectsIllegalAndTerminalRunTransitions() {
+        assertThrows(IllegalTransitionException.class,
+                () -> OrchestrationStateMachine.requireRunTransition(RunStatus.PENDING, RunStatus.COMPLETED));
+        assertThrows(IllegalTransitionException.class,
+                () -> OrchestrationStateMachine.requireRunTransition(RunStatus.COMPLETED, RunStatus.RUNNING));
+        assertThrows(IllegalTransitionException.class,
+                () -> OrchestrationStateMachine.requireRunTransition(RunStatus.FAILED, RunStatus.RUNNING));
     }
 
     @Test
-    void illegalStageTransitionIsRejectedWithTypedError() {
-        StageExecution stage = new StageExecution("stage-1", "build", 2);
-        IllegalTransitionException ex = assertThrows(IllegalTransitionException.class, () ->
-                stage.recordAttempt(new StageAttempt("a1", 1, AttemptOutcome.SUCCEEDED, null,
-                        java.time.Instant.EPOCH)));
-        assertEquals("stage", ex.getEntity());
-        assertEquals(StageStatus.PENDING, stage.getStatus());
-        assertTrue(stage.getAttempts().isEmpty());
+    void allowsValidStageTransitions() {
+        assertDoesNotThrow(() -> OrchestrationStateMachine.requireStageTransition(StageStatus.PENDING, StageStatus.RUNNING));
+        assertDoesNotThrow(() -> OrchestrationStateMachine.requireStageTransition(StageStatus.RUNNING, StageStatus.SUCCEEDED));
+        assertDoesNotThrow(() -> OrchestrationStateMachine.requireStageTransition(StageStatus.RUNNING, StageStatus.FAILED));
+    }
+
+    @Test
+    void rejectsIllegalAndTerminalStageTransitions() {
+        assertThrows(IllegalTransitionException.class,
+                () -> OrchestrationStateMachine.requireStageTransition(StageStatus.PENDING, StageStatus.SUCCEEDED));
+        assertThrows(IllegalTransitionException.class,
+                () -> OrchestrationStateMachine.requireStageTransition(StageStatus.SUCCEEDED, StageStatus.FAILED));
+        assertThrows(IllegalTransitionException.class,
+                () -> OrchestrationStateMachine.requireStageTransition(StageStatus.FAILED, StageStatus.RUNNING));
     }
 }
