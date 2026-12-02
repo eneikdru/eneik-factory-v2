@@ -4,13 +4,23 @@
   /** @typedef {{ id: string, label: string, effectiveWeight: number }} Entity */
   /** @typedef {{ tier: string, ceiling: number, entities: Entity[] }} TierGroup */
 
+  /** @type {Record<string, number>} */
+  const TIER_RANK = { T3: 3, T2: 2, T1: 1 };
+
+  /** @type {Record<string, string>} */
+  const TIER_PRIORITY_LABEL = {
+    T3: 'Priority 1 · Highest',
+    T2: 'Priority 2 · Transitional',
+    T1: 'Priority 3 · Baseline floor'
+  };
+
   /** @type {TierGroup[]} */
   let tiers = [];
   let loading = true;
   /** @type {string | null} */
   let error = null;
   let lastRequestedFilter = 'all';
-  let activeFilter = 'all';
+  let latestRequestId = 0;
 
   const filters = [
     { id: 'all', label: 'All tiers' },
@@ -20,10 +30,22 @@
   ];
 
   /**
+   * Order tiers so T3 outranks T2 and T2 outranks T1.
+   * @param {TierGroup[]} rawTiers
+   * @returns {TierGroup[]}
+   */
+  function sortTiers(rawTiers) {
+    return [...rawTiers].sort(
+      (a, b) => (TIER_RANK[b.tier] ?? 0) - (TIER_RANK[a.tier] ?? 0)
+    );
+  }
+
+  /**
    * Fetch tier groups from the read-only inspector endpoint.
    * @param {string} filter
    */
   async function loadTiers(filter) {
+    const requestId = ++latestRequestId;
     lastRequestedFilter = filter;
     loading = true;
     error = null;
@@ -38,13 +60,22 @@
       }
 
       const payload = await response.json();
-      tiers = Array.isArray(payload.tiers) ? payload.tiers : [];
-      activeFilter = filter;
+      if (requestId !== latestRequestId) {
+        return;
+      }
+
+      const rawTiers = Array.isArray(payload.tiers) ? payload.tiers : [];
+      tiers = sortTiers(rawTiers);
     } catch (cause) {
+      if (requestId !== latestRequestId) {
+        return;
+      }
       error = cause instanceof Error ? cause.message : 'Unknown error while loading tiers';
       tiers = [];
     } finally {
-      loading = false;
+      if (requestId === latestRequestId) {
+        loading = false;
+      }
     }
   }
 
@@ -71,10 +102,15 @@
   </p>
 </header>
 
-<main>
+<main aria-busy={loading}>
   <section class="controls" aria-label="Inspector filters">
     <label for="tier-filter">Filter by tier</label>
-    <select id="tier-filter" value={activeFilter} on:change={onFilterChange} disabled={loading}>
+    <select
+      id="tier-filter"
+      value={lastRequestedFilter}
+      on:change={onFilterChange}
+      disabled={loading}
+    >
       {#each filters as filter (filter.id)}
         <option value={filter.id}>{filter.label}</option>
       {/each}
@@ -98,8 +134,11 @@
       {#each tiers as tier (tier.tier)}
         <section class="tier-group" aria-labelledby={`tier-${tier.tier}-heading`}>
           <h2 id={`tier-${tier.tier}-heading`}>
-            {tier.tier}
-            <span class="ceiling">ceiling {tier.ceiling.toFixed(1)}</span>
+            <span>{tier.tier}</span>
+            {#if TIER_PRIORITY_LABEL[tier.tier]}
+              <span class="priority-badge">{TIER_PRIORITY_LABEL[tier.tier]}</span>
+            {/if}
+            <span class="ceiling">ceiling {Number(tier.ceiling ?? 0).toFixed(1)}</span>
           </h2>
 
           <table>
@@ -116,7 +155,7 @@
               {#each tier.entities as entity (entity.id)}
                 <tr>
                   <th scope="row">{entity.label}</th>
-                  <td>{entity.effectiveWeight.toFixed(2)}</td>
+                  <td>{Number(entity.effectiveWeight ?? 0).toFixed(2)}</td>
                 </tr>
               {/each}
             </tbody>
@@ -128,6 +167,17 @@
 </main>
 
 <style>
+  header.page-header,
+  main,
+  .tier-group,
+  table,
+  th,
+  td,
+  .controls select,
+  .status-error button {
+    box-sizing: border-box;
+  }
+
   header.page-header {
     padding: var(--space-4) var(--space-3) var(--space-2);
     border-bottom: 1px solid var(--color-border);
@@ -174,6 +224,12 @@
     background: var(--color-surface);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-sm);
+  }
+
+  .controls select:focus-visible,
+  .status-error button:focus-visible {
+    outline: 0.1875rem solid var(--color-accent);
+    outline-offset: 0.125rem;
   }
 
   .status {
@@ -240,6 +296,7 @@
     font-size: var(--font-size-lg);
   }
 
+  .priority-badge,
   .ceiling {
     font-size: var(--font-size-sm);
     font-weight: 400;
