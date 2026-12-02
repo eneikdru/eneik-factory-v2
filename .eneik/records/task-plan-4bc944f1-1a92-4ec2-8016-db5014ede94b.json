@@ -1,0 +1,34 @@
+{
+  "epics": [
+    {
+      "existingEpicId": "d7d54914-5f29-49cb-b164-cfd118137a92",
+      "sourceIndex": 0,
+      "sixSigmaMetric": "Main branch CI build and test pass rate >= 100% with 0 blocked tasks",
+      "tocConstraintRef": "Failing test assertions and build errors blocking main branch CI",
+      "requirements": [
+        "R1: Diagnose existing failing tests and build errors in the repository by running mvn test without inventing non-existent test classes.",
+        "R2: Repair underlying services and test assertions responsible for the 2 blocked tasks and CI failure.",
+        "R3: Verify a clean build and full test suite pass in Docker Maven to restore main branch CI to green."
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Diagnose and repair failing CI tests and services",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When implementing CI falsification repair for this epic, I want to diagnose failing tests and build errors via mvn test and fix the underlying services and assertions, so that main branch CI is restored to green.",
+          "acceptanceCriteria": "Given the repository on main with failing tests or build errors, When mvn test is executed against existing test classes, Then the exact failing assertions and service defects are identified without inventing new test classes.\nGiven the diagnosed service and assertion defects, When the underlying Java services and existing tests are patched and executed in Docker Maven, Then mvn test completes with zero failures and zero build errors.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Failing Maven test execution and broken service assertions",
+          "sixSigmaMetric": "0 test failures and 0 compilation errors across mvn test in Docker Maven",
+          "hasUi": false,
+          "requirementRefs": [
+            "R1",
+            "R2",
+            "R3"
+          ]
+        }
+      ]
+    }
+  ]
+}
