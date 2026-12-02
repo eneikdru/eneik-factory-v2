@@ -40,3 +40,22 @@ and ordering assertions are reproducible.
 - Illegal transitions are cheap and side-effect free.
 - Retry history is fully reconstructable from persisted attempts.
 - Weight tuning happens in one file, so ranking cannot drift between call sites.
+
+## Verification contract
+
+A green `mvn test` run is the acceptance signal for this contract. The following
+invariants are asserted by the test suite and must hold for any repair:
+
+1. **Migration resources exist on the classpath.** Every migration referenced by a
+   schema test must be present under `src/main/resources/db/migration/` with the exact
+   filename the test reads. A test that names a migration which does not exist is a
+   build defect, not a flaky test.
+2. **One weighting formula.** `EffectiveWeightCalculator` is the only place a weight is
+   clamped; no second formula may be introduced to make a test pass.
+3. **Atomic status writes.** `RunStore.transitionStatus` and `markStalled` use
+   `UPDATE ... WHERE id = ? AND status = ?`; a read-then-save is forbidden.
+4. **Deterministic time and ids.** `StageRunner` takes an injected `Clock` and id
+   supplier; tests supply fixed values so attempt ordering is reproducible.
+
+Any repair that changes a test assertion must first show the assertion contradicts one
+of the invariants above; otherwise the production code is what gets fixed.
