@@ -7,9 +7,33 @@ on:
     branches:
       - main
 
+env:
+  LEAK_GUARD_ENABLED: 'true'
+
 jobs:
+  entity-leak-guard:
+    name: Entity Leak Guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run entity leak guard
+        run: |
+          if [ "${LEAK_GUARD_ENABLED}" = "false" ] || [ "${LEAK_GUARD_ENABLED}" = "0" ]; then
+            echo "::warning::Entity leak guard is disabled (LEAK_GUARD_ENABLED=${LEAK_GUARD_ENABLED}); anonymisation is unenforced."
+            exit 0
+          fi
+          python3 scripts/entity_leak_guard.py
+
   backend-verification:
     name: Backend Verification
+    needs: entity-leak-guard
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
