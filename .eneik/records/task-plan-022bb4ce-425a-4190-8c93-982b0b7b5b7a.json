@@ -1,0 +1,48 @@
+{
+  "epics": [
+    {
+      "existingEpicId": "d7d54914-5f29-49cb-b164-cfd118137a92",
+      "title": "Restore main-branch CI green via falsification harness",
+      "jtbd": "When the main branch CI is red because MainBranchTestSuite fails, I want a targeted falsification harness that reproduces and repairs the failing assertions and underlying services, so that main is reliably green and future regressions of the same class are caught before merge.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complicated",
+      "sixSigmaMetric": "MainBranchTestSuite pass rate on main = 100% across 3 consecutive CI runs after the patch (baseline: failing)",
+      "tocConstraintRef": "Red main-branch CI blocking all downstream merges (single bottleneck: failing MainBranchTestSuite assertions)",
+      "sourceIndex": 0,
+      "requirements": [
+        "R1: Reproduce the MainBranchTestSuite failure deterministically with a targeted falsification harness that isolates the failing assertions",
+        "R2: Repair the failing test assertions so they reflect the intended contract rather than masking the defect",
+        "R3: Repair the underlying services that the failing assertions expose as defective",
+        "R4: Verify the repaired suite passes cleanly in Docker Maven (mvn verify) with no skipped or ignored tests",
+        "R5: Restore main-branch CI to green and confirm the harness catches the same class of regression before merge"
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Patch failing MainBranchTestSuite assertions and underlying services via falsification harness",
+          "roleTag": "BARCAN-TAG-00",
+          "jtbd": "When implementing the CI-green restoration for this epic, I want to build a targeted falsification harness that reproduces the failing MainBranchTestSuite assertions and patch both the assertions and the underlying services they expose, so that main-branch CI is reliably green and the same regression class is caught before merge.",
+          "acceptanceCriteria": "Given the current main branch, When the falsification harness runs MainBranchTestSuite, Then it deterministically reproduces the exact failing assertions and names the defective service methods.\nGiven the reproduced failures, When the assertions and underlying services are patched, Then the harness passes with no skipped or ignored tests.\nGiven the patched code, When mvn verify runs inside Docker Maven, Then the full build is clean and MainBranchTestSuite is green.\nGiven a deliberately reintroduced instance of the same defect class, When the harness runs, Then it fails, proving the regression is caught before merge.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Failing MainBranchTestSuite assertions blocking main-branch CI",
+          "sixSigmaMetric": "Falsification harness reproduces 100% of the reported failing assertions and post-patch mvn verify exits 0 in Docker Maven",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R2", "R3", "R4", "R5"]
+        },
+        {
+          "title": "Verify CI-green restoration across unit and integration layers",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When verifying the CI-green restoration for this epic, I want unit and integration coverage of the repaired assertions and services, so that the epic's outcome (reliably green main) is proven rather than assumed.",
+          "acceptanceCriteria": "Given the repaired services, When unit tests for the previously failing logic run, Then they pass and assert the intended contract.\nGiven the repaired integration flows, When the integration tests run against the real persistence layer, Then they pass and exercise the same code paths the failing assertions covered.\nGiven the full suite, When mvn verify runs in Docker Maven, Then zero tests are skipped or ignored and the build is green.\nGiven the harness is re-run on a clean checkout, When it executes, Then results are deterministic and reproducible.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Unverified repair risk re-breaking main-branch CI",
+          "sixSigmaMetric": "Post-repair test pyramid pass rate = 100% with 0 skipped/ignored tests in Docker Maven",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R2", "R3", "R4", "R5"]
+        }
+      ]
+    }
+  ]
+}
