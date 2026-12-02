@@ -1,0 +1,72 @@
+{
+  "epics": [
+    {
+      "existingEpicId": null,
+      "title": "Restore main branch CI via falsification harness",
+      "jtbd": "When the main branch CI is red because MainBranchTestSuite fails, I want a targeted falsification harness that reproduces and repairs the failing assertions and underlying services, so that main branch CI is green again and future regressions are caught by a reproducible failing-first test.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complicated",
+      "sixSigmaMetric": "Main branch CI pass rate returns to 100% within one merge cycle; zero flaky reruns of MainBranchTestSuite over 10 consecutive runs",
+      "tocConstraintRef": "Main branch CI pipeline blocked by failing MainBranchTestSuite",
+      "sourceIndex": 0,
+      "requirements": [
+        "R1: Reproduce the MainBranchTestSuite failure deterministically in a local Docker Maven run before any fix is applied",
+        "R2: Build a targeted falsification harness that encodes the failing expectation as an explicit, failing-first test so the defect is provably caught",
+        "R3: Repair the incorrect test assertions in MainBranchTestSuite so they assert the intended contract rather than the buggy behavior",
+        "R4: Repair the underlying production services that the failing assertions expose, without introducing new data schema, API contract, or UI layers",
+        "R5: Verify the full suite passes cleanly in Docker Maven and confirm main branch CI returns to green"
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Diagnose and reproduce MainBranchTestSuite failure",
+          "roleTag": "BARCAN-TAG-09",
+          "jtbd": "When implementing the CI restoration for this epic, I want a written decision record that pins down the exact failing assertions and root cause, so that the repair work targets the real defect instead of guessing.",
+          "acceptanceCriteria": "Given the current main branch, When the MainBranchTestSuite is executed in Docker Maven, Then the exact failing test methods and assertion messages are captured in a committed decision record.\nGiven the captured failures, When each failure is traced to its underlying service or assertion, Then the record classifies each as a test-assertion defect or a production-service defect.\nGiven the decision record, When reviewed, Then it names the falsification harness approach and the files to be patched, with no new schema/API/UI layers proposed.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Unknown root cause of MainBranchTestSuite failure",
+          "sixSigmaMetric": "100% of failing test methods in MainBranchTestSuite mapped to a classified root cause in the decision record",
+          "hasUi": false,
+          "requirementRefs": ["R1"]
+        },
+        {
+          "title": "Add failing-first falsification harness for the defect",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When implementing the CI restoration for this epic, I want a targeted falsification harness that fails on the current code and passes only after the fix, so that the defect is provably caught and cannot silently regress.",
+          "acceptanceCriteria": "Given the diagnosed defect, When the falsification harness test is added, Then it fails deterministically against the current unfixed code with a clear assertion message.\nGiven the harness, When the production fix is applied, Then the harness passes without weakening its assertion.\nGiven the harness, When run in Docker Maven alongside MainBranchTestSuite, Then it is part of the standard test run and requires no manual invocation.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Defect not provably reproduced by an automated test",
+          "sixSigmaMetric": "Falsification harness fails on pre-fix code and passes on post-fix code in 100% of runs",
+          "hasUi": false,
+          "requirementRefs": ["R2"]
+        },
+        {
+          "title": "Repair MainBranchTestSuite assertions and underlying services",
+          "roleTag": "BARCAN-TAG-02",
+          "jtbd": "When implementing the CI restoration for this epic, I want the incorrect assertions and the production services they expose patched directly, so that the suite asserts the intended contract and the services behave correctly.",
+          "acceptanceCriteria": "Given the diagnosed assertion defects, When MainBranchTestSuite is patched, Then each assertion reflects the intended contract and no assertion is deleted or loosened to force a pass.\nGiven the diagnosed service defects, When the underlying services are patched, Then the fix is minimal and confined to existing classes with no new schema, API contract, or UI layer.\nGiven the patched code, When the full suite runs in Docker Maven, Then MainBranchTestSuite and the falsification harness both pass.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Incorrect assertions and service defects blocking the suite",
+          "sixSigmaMetric": "Zero deleted or loosened assertions; all patched assertions pass on first Docker Maven run",
+          "hasUi": false,
+          "requirementRefs": ["R3", "R4"]
+        },
+        {
+          "title": "Verify green CI in Docker Maven",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When implementing the CI restoration for this epic, I want an end-to-end verification that the full suite passes cleanly in Docker Maven, so that main branch CI is confirmed green rather than assumed green.",
+          "acceptanceCriteria": "Given the patched code, When the full test suite is executed in Docker Maven, Then all tests including MainBranchTestSuite and the falsification harness pass with zero failures and zero errors.\nGiven a clean checkout, When the CI workflow is executed, Then the main branch pipeline reports success.\nGiven repeated runs, When the suite is executed 10 times, Then no flaky failures occur in MainBranchTestSuite.",
+          "leanValue": "essential",
+          "cynefinDomain": "clear",
+          "tocConstraintRef": "Unverified CI state after repair",
+          "sixSigmaMetric": "10/10 consecutive Docker Maven runs green with zero flaky failures",
+          "hasUi": false,
+          "requirementRefs": ["R5"]
+        }
+      ]
+    }
+  ]
+}
