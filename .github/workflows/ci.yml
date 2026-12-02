@@ -15,6 +15,26 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run Entity Leak Guard
+        env:
+          LEAK_GUARD_ENABLED: ${{ vars.LEAK_GUARD_ENABLED || 'true' }}
+        run: |
+          set -euo pipefail
+          if [ "${LEAK_GUARD_ENABLED}" != "true" ]; then
+            echo "::warning::Entity leak guard is temporarily disabled in configuration; anonymisation is unenforced."
+            echo "WARNING: Entity leak guard is temporarily disabled in configuration; anonymisation is unenforced." >&2
+            exit 0
+          fi
+          SCANNED_ARTIFACTS=$(git ls-files | wc -l | tr -d ' ')
+          echo "Running entity leak guard across ${SCANNED_ARTIFACTS} tracked artifacts..."
+          python3 scripts/entity_leak_guard.py
+          echo "Entity leak guard passed (scanned_artifacts=${SCANNED_ARTIFACTS})."
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
