@@ -1,0 +1,34 @@
+{
+  "epics": [
+    {
+      "existingEpicId": "d7d54914-5f29-49cb-b164-cfd118137a92",
+      "title": "Restore main-branch CI green via falsification harness",
+      "jtbd": "When the main branch CI is red because MainBranchTestSuite fails, I want a targeted falsification harness that reproduces and repairs the failing assertions and underlying services, so that main is reliably green and future regressions of the same class are caught before merge.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complicated",
+      "sixSigmaMetric": "100% pass rate on main-branch CI with 0 blocked tasks remaining",
+      "tocConstraintRef": "Main-branch CI test suite gate",
+      "sourceIndex": 0,
+      "requirements": [
+        "R1: Reproduce and diagnose all existing failing tests and build errors in the repository using mvn test without inventing non-existent test classes.",
+        "R2: Repair the underlying Java services and test assertions responsible for the 3 blocked tasks and main-branch CI failures.",
+        "R3: Verify a clean full build and test pass in Docker Maven so main-branch CI is restored to green."
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Diagnose and repair failing mvn test suites and services",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When implementing the CI falsification harness for this epic, I want to reproduce failing tests via mvn test, patch the broken underlying services and assertions, and verify in Docker Maven, so that main-branch CI is restored to green.",
+          "acceptanceCriteria": "Given the current main branch with failing tests or build errors, When mvn test is executed against existing test classes, Then every failure is reproduced and traced to its root cause in source or test assertions.\nGiven the diagnosed service defects and broken assertions, When patches are applied to the existing Java classes and test suites without adding new schema, API, or UI layers, Then all unit tests for pure logic and integration tests for persistence and service flows pass.\nGiven the repaired codebase, When the full Maven test suite is run inside Docker Maven, Then the build exits 0 with zero test failures, zero skipped assertions, and no remaining blocked CI tasks.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Failing service assertions and Docker Maven test execution",
+          "sixSigmaMetric": "0 test failures and 0 build errors across all existing unit and integration suites in mvn test",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R2", "R3"]
+        }
+      ]
+    }
+  ]
+}
