@@ -45,6 +45,6 @@ public final class EffectiveWeightCalculator {
         if (raw > ceiling) {
             return ceiling;
         }
-        return raw;
+        return raw == 0.0d ? 0.0d : raw;
     }
 }
