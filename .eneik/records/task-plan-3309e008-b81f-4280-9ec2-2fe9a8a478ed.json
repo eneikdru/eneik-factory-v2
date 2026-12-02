@@ -1,0 +1,38 @@
+{
+  "epics": [
+    {
+      "existingEpicId": "d7d54914-5f29-49cb-b164-cfd118137a92",
+      "title": "Restore main-branch CI green via falsification harness",
+      "jtbd": "When the main branch CI is red because MainBranchTestSuite fails, I want a targeted falsification harness that reproduces and repairs the failing assertions and underlying services, so that main is reliably green and future regressions of the same class are caught before merge.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complicated",
+      "sixSigmaMetric": "100% mvn test pass rate on main branch CI with zero blocked tasks",
+      "tocConstraintRef": "Main-branch CI test and build failures blocking downstream merges",
+      "sourceIndex": 0,
+      "requirements": [
+        "R1: Diagnose existing failing tests or build errors in the repository using mvn test without inventing non-existent test classes",
+        "R2: Repair underlying services and failing test assertions so all existing tests pass",
+        "R3: Verify a clean build and test run in Docker Maven and restore main branch CI to green"
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Diagnose and repair failing CI tests and services",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When implementing CI falsification repair for this epic, I want to reproduce failing tests via mvn test, fix the underlying services and assertions, and verify in Docker Maven, so that main branch CI is restored to green.",
+          "acceptanceCriteria": "Given the current repository on main with failing tests or build errors, When mvn test is executed against existing test classes, Then every compilation error and failing assertion is diagnosed without inventing non-existent test classes.\nGiven the diagnosed root causes in existing services and test suites, When the underlying service logic and assertions are repaired, Then unit and integration tests in mvn test pass cleanly.\nGiven the repaired codebase, When a clean build and test run is executed in Docker Maven, Then all tests pass with exit code 0 and main branch CI is green.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Failing test assertions and service defects in existing Maven test suite",
+          "sixSigmaMetric": "0 test failures and 0 build errors in Docker Maven mvn test run",
+          "hasUi": false,
+          "requirementRefs": [
+            "R1",
+            "R2",
+            "R3"
+          ]
+        }
+      ]
+    }
+  ]
+}
