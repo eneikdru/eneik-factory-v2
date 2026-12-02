@@ -6,6 +6,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import org.springframework.stereotype.Service;
 
 /**
  * Operator read model for effective weights per tier.
@@ -22,6 +23,7 @@ import java.util.Objects;
  *       history rows to answer a single-tier query.</li>
  * </ul>
  */
+@Service
 public class WeightReadModelService {
 
     /**
