@@ -1,0 +1,40 @@
+{
+  "epics": [
+    {
+      "existingEpicId": "d7d54914-5f29-49cb-b164-cfd118137a92",
+      "title": "Restore main-branch CI green via falsification harness",
+      "jtbd": "When the main branch CI is red because MainBranchTestSuite fails, I want a targeted falsification harness that reproduces and repairs the failing assertions and underlying services, so that main is reliably green and future regressions of the same class are caught before merge.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complicated",
+      "sixSigmaMetric": "100% pass rate across mvn test in Docker Maven with 0 Flyway migration version collisions",
+      "tocConstraintRef": "Flyway migration version collisions and failing test assertions blocking main-branch CI",
+      "sourceIndex": 0,
+      "requirements": [
+        "R1: Diagnose all existing failing tests and build errors in the repository using mvn test without inventing non-existent test classes.",
+        "R2: Consolidate each colliding Flyway migration group (V20261129223425330, V20261129223429786, V20261129223431345, V20261129223435304) into one canonical migration file with a unified schema (union of tables without duplicate table names) and delete redundant migration files without renaming Flyway versions.",
+        "R3: Rebind all referencing contract tests in src/test (RetrievalAuditSchemaMigrationTest.java, MeasurementEvidenceSchemaTest.java, MeasurementSchemaMigrationTest.java, PoolEvidenceMigrationContractTest.java, EvidenceSchemaMigrationTest.java) to the canonical migration filenames.",
+        "R4: Repair underlying services and failing test assertions so the full suite passes cleanly in Docker Maven and main-branch CI is restored to green."
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Consolidate Flyway migrations and repair failing Maven tests",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When implementing the CI repair for this epic, I want to consolidate colliding Flyway migrations, rebind referencing contract tests, and fix failing service assertions, so that main-branch CI passes cleanly in Docker Maven.",
+          "acceptanceCriteria": "Given four colliding Flyway migration version groups (V20261129223425330, V20261129223429786, V20261129223431345, V20261129223435304), When each group is consolidated into one canonical migration file with redundant files deleted and version numbers preserved, Then Flyway reports zero duplicate-version collisions and all unioned tables are created without duplicate table names.\nGiven contract tests in src/test referencing removed migration filenames, When those tests are rebound to the canonical migration filenames and underlying service/assertion defects are repaired, Then all unit and integration tests pass without inventing new test classes.\nGiven the repaired codebase and consolidated migrations, When mvn test is executed in Docker Maven, Then the build and full test suite exit 0 with zero failures or errors.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Duplicate Flyway migration versions and broken service/test assertions in mvn test",
+          "sixSigmaMetric": "0 Flyway version collisions and 0 test failures in Docker mvn test",
+          "hasUi": false,
+          "requirementRefs": [
+            "R1",
+            "R2",
+            "R3",
+            "R4"
+          ]
+        }
+      ]
+    }
+  ]
+}
