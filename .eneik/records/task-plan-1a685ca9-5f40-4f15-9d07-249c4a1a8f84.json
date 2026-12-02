@@ -1,0 +1,282 @@
+{
+  "epics": [
+    {
+      "existingEpicId": "0287d80a-871a-4d85-a7cf-83baccc47070",
+      "title": "Orchestration logic improvements for the production pipeline",
+      "jtbd": "When a production run is launched, I want orchestration to sequence, retry and report each stage deterministically, so that runs complete predictably and a failed stage is visible and recoverable instead of silently stalling.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complicated",
+      "sixSigmaMetric": "Number of subjects stuck in a non-terminal state with no automatic exit path (target: 0 of the 10 reported subjects after the patch)",
+      "tocConstraintRef": "Recovery loop: the retry/recovery path has no bounded exit, so subjects accumulate in a stuck state",
+      "sourceIndex": 0,
+      "requirements": [
+        "R1: Every subject reported stuck (a34d93e3, fdafdee1, d895a13c, 882034b6, bdbc852d, b46e418f, 2468a158, 82cbddfd, 5af7f536, a3cf3738, 2fb472fc) must be moved out of its stuck state into a terminal or explicitly-escalated state by a deterministic transition, not by re-running the auditor.",
+        "R2: The recovery path must detect runaway nested recovery (repeated 'Recovery:' title nesting) and stop retrying instead of spawning another nested recovery attempt.",
+        "R3: A subject whose blocker requires human judgment must be routed to a single explicit escalation state that records the named blocker, rather than looping.",
+        "R4: The transition out of the stuck state must be recorded with the subject id, prior state, new state and the reason taken from the auditor's finding, so the move is auditable.",
+        "R5: The patch must operate on the existing orchestration state machine and run store; no new data schema, API contract or UI is introduced."
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Bound recovery nesting and add explicit escalation exit in the orchestration state machine",
+          "roleTag": "BARCAN-TAG-02",
+          "jtbd": "When implementing the stuck-subject exit for this epic, I want the state machine to refuse to spawn a recovery of a recovery beyond a fixed depth and to route human-judgment blockers to an escalation state, so that the epic's outcome of no silently stuck subjects is achieved.",
+          "acceptanceCriteria": "Given a subject already carrying a nested 'Recovery:' title at or beyond the configured depth, When a recovery transition is requested, Then the state machine rejects it and moves the subject to the escalation state with the recorded blocker.\nGiven a subject whose blocker is 'needs human judgment', When the auditor finding is applied, Then the subject transitions to escalation exactly once and no further retry is scheduled.\nGiven the existing OrchestrationStateMachine and RunStore, When the patch is applied, Then no new table, endpoint or UI file is added and the existing transition API is reused.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Unbounded recovery recursion in the state machine",
+          "sixSigmaMetric": "Recovery depth never exceeds the configured bound in any transition path (0 violations in tests)",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R2", "R3", "R5"]
+        },
+        {
+          "title": "Apply the deterministic exit to the ten reported stuck subjects and record the transition",
+          "roleTag": "BARCAN-TAG-02",
+          "jtbd": "When implementing the one-time unstick for this epic, I want each reported subject moved through the new exit and its transition recorded, so that the epic's outcome of zero stuck subjects is achieved and auditable.",
+          "acceptanceCriteria": "Given the eleven reported subject ids, When the unstick routine runs, Then each subject ends in a terminal or escalation state and none remains stuck.\nGiven a moved subject, When its transition record is read, Then it contains subject id, prior state, new state and the reason drawn from the auditor finding.\nGiven the routine is run twice, When the second run executes, Then it is idempotent and produces no duplicate transitions.",
+          "leanValue": "essential",
+          "cynefinDomain": "clear",
+          "tocConstraintRef": "Manual, per-subject unstick work that currently has no owner",
+          "sixSigmaMetric": "All reported subject ids reach a non-stuck state in a single idempotent run (100%)",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R4"]
+        },
+        {
+          "title": "Verify stuck-subject exit across unit, integration and end-to-end orchestration flows",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When verifying the stuck-subject exit for this epic, I want tests at unit, integration and end-to-end level, so that the epic's outcome of no runaway recovery loops is proven rather than assumed.",
+          "acceptanceCriteria": "Given the nesting-depth guard, When unit tests exercise depths below, at and above the bound, Then each behaves as specified.\nGiven a run store with a stuck subject, When the integration test drives the unstick routine, Then the persisted state and transition record match expectations.\nGiven a simulated run that enters a nested recovery loop, When the end-to-end orchestration test executes, Then the run terminates in escalation instead of looping and the test asserts the terminal state.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Absence of a regression test that would catch a reintroduced recovery loop",
+          "sixSigmaMetric": "Test coverage of every new transition branch (100% branch coverage on the guard and exit path)",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R2", "R3", "R4"]
+        }
+      ]
+    },
+    {
+      "existingEpicId": null,
+      "title": "Deliver the missing Recovery Data Schema change to main",
+      "jtbd": "When the factory depends on the recovery data schema, I want the schema change that was planned and never merged to actually exist on main, so that dependent recovery work runs against a real schema instead of an absent one.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complicated",
+      "sixSigmaMetric": "Presence of the planned recovery schema migration on main (0 missing migrations after the patch)",
+      "tocConstraintRef": "Delivery gap: a failed task's change never reached main and no retry is scheduled",
+      "sourceIndex": 1,
+      "requirements": [
+        "R1: The change the failed 'Recovery Data Schema' task was planned to deliver must exist on main as committed source/migration, not as a reopened task or a restated goal.",
+        "R2: The delivered change must be the schema the existing recovery code expects, wired into the existing migration directory and package rather than a parallel copy.",
+        "R3: The delivered change must be verified to apply cleanly against the existing migration set."
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Reconstruct and commit the missing recovery schema migration on main",
+          "roleTag": "BARCAN-TAG-08",
+          "jtbd": "When implementing the missing recovery schema for this epic, I want the migration committed under the existing db/migration path and matching the existing recovery code's expectations, so that the epic's outcome of the schema existing on main is achieved.",
+          "acceptanceCriteria": "Given the existing src/main/resources/db/migration directory, When the patch is applied, Then the recovery schema migration is present with a unique version and no duplicate version number.\nGiven the existing recovery code, When it is compiled against the delivered schema, Then the referenced tables and columns exist.\nGiven a clean database, When the full migration set runs, Then it applies without error.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Absent schema blocking dependent recovery features",
+          "sixSigmaMetric": "Migration applies cleanly on a fresh database (0 failures)",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R2", "R3"]
+        },
+        {
+          "title": "Verify the delivered recovery schema against the existing migration set",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When verifying the delivered recovery schema for this epic, I want migration and integration tests, so that the epic's outcome of a working schema on main is proven.",
+          "acceptanceCriteria": "Given the full migration set, When the migration test runs, Then all migrations including the new one apply in order without conflict.\nGiven the recovery code paths, When integration tests exercise them against the migrated schema, Then reads and writes succeed.\nGiven the schema is applied, When the test suite runs, Then no pre-existing test regresses.",
+          "leanValue": "essential",
+          "cynefinDomain": "clear",
+          "tocConstraintRef": "No regression guard proving the schema stays present",
+          "sixSigmaMetric": "Migration test suite passes with 0 failures",
+          "hasUi": false,
+          "requirementRefs": ["R3"]
+        }
+      ]
+    },
+    {
+      "existingEpicId": null,
+      "title": "Replace frontend built-in domain records with server-backed data and four view states",
+      "jtbd": "When a user opens the catalogue page, I want it to show only records the server actually returned, with clear empty, loading, error and present states, so that the page never asserts documents that do not exist.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complicated",
+      "sixSigmaMetric": "Number of domain records rendered that were not returned by the server (target: 0)",
+      "tocConstraintRef": "Frontend fabricates domain records, so the page's claims are unbacked by the backend",
+      "sourceIndex": 2,
+      "requirements": [
+        "R1: Remove the built-in domain records from frontend/src/App.svelte so no document titles, authors, dates or Download buttons are rendered from local source.",
+        "R2: Render domain records only from the server's search response.",
+        "R3: Every data view must implement four states: empty, loading, error and present.",
+        "R4: With the backend stopped, the page must show no domain records at all.",
+        "R5: Static interface text (labels, headings, empty-state copy) must remain and is not affected by the removal.",
+        "R6: The page must remain usable on a phone and every action must give visible feedback without discarding user input."
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Remove built-in records and wire App.svelte to the server response with four view states",
+          "roleTag": "BARCAN-TAG-11",
+          "jtbd": "When implementing server-backed records for this epic, I want App.svelte to render only fetched data with empty/loading/error/present states, so that the epic's outcome of a truthful catalogue page is achieved.",
+          "acceptanceCriteria": "Given the backend is stopped, When the page loads, Then no domain records are rendered and the error or empty state is shown.\nGiven the server returns zero rows, When the page renders, Then it shows an explicit empty state and no invented documents.\nGiven the server returns rows, When the page renders, Then each row comes from the response and the present state is shown.\nGiven a phone viewport, When the page renders in any state, Then the layout remains usable and static labels and headings are still present.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Local hardcoded data bypassing the server as source of truth",
+          "sixSigmaMetric": "Zero rendered domain records without a corresponding server row (0 fabricated records)",
+          "hasUi": true,
+          "requirementRefs": ["R1", "R2", "R3", "R4", "R5", "R6"]
+        },
+        {
+          "title": "Verify the four view states and the no-backend condition",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When verifying the server-backed catalogue for this epic, I want component and end-to-end tests over the four states, so that the epic's outcome of a truthful page is proven.",
+          "acceptanceCriteria": "Given mocked empty, loading, error and present responses, When component tests run, Then each state renders its expected content.\nGiven the backend is stopped, When the end-to-end test loads the page, Then it asserts zero domain records are shown.\nGiven the server returns rows, When the end-to-end test runs, Then the rendered titles match the response exactly.",
+          "leanValue": "essential",
+          "cynefinDomain": "clear",
+          "tocConstraintRef": "No regression guard against reintroducing hardcoded records",
+          "sixSigmaMetric": "All four view states covered by automated tests (100%)",
+          "hasUi": true,
+          "requirementRefs": ["R2", "R3", "R4"]
+        }
+      ]
+    },
+    {
+      "existingEpicId": null,
+      "title": "Restore main branch CI to green by repairing failing telemetry and internal service tests",
+      "jtbd": "When a change is proposed to main, I want CI to pass reliably, so that a red build stops hiding real regressions and merges are trustworthy again.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complicated",
+      "sixSigmaMetric": "Main branch CI pass rate (target: 100% green after the patch)",
+      "tocConstraintRef": "Failing TelemetryMetricsServiceTest and InternalServiceTest block all merges",
+      "sourceIndex": 3,
+      "requirements": [
+        "R1: Construct a targeted falsification harness that reproduces the failures in TelemetryMetricsServiceTest and InternalServiceTest.",
+        "R2: Repair the failing test assertions and the underlying services (TelemetryMetricsService, InternalService) so the tests reflect correct behaviour.",
+        "R3: Verify the repair with a clean Docker Maven run.",
+        "R4: Restore main branch CI to green."
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Build the falsification harness and repair the failing services and assertions",
+          "roleTag": "BARCAN-TAG-02",
+          "jtbd": "When implementing the CI repair for this epic, I want a harness that reproduces the two failures and a fix in the services and assertions, so that the epic's outcome of a green main is achieved.",
+          "acceptanceCriteria": "Given the current main branch, When the falsification harness runs, Then it reproduces both failing tests deterministically.\nGiven the repaired TelemetryMetricsService and InternalService, When the two tests run, Then they pass.\nGiven the repair, When the full test suite runs, Then no unrelated test regresses.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Red CI blocking every merge",
+          "sixSigmaMetric": "Both previously failing tests pass deterministically across repeated runs (100%)",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R2"]
+        },
+        {
+          "title": "Verify the repair in Docker Maven and confirm CI is green",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When verifying the CI repair for this epic, I want a clean Docker Maven run and CI confirmation, so that the epic's outcome of a trustworthy green build is proven.",
+          "acceptanceCriteria": "Given the repaired code, When Maven runs in a clean Docker container, Then the build and all tests pass.\nGiven the CI workflow, When it runs on the patched branch, Then it reports success.\nGiven the harness, When it is run against the pre-fix code, Then it still fails, proving it detects the defect.",
+          "leanValue": "essential",
+          "cynefinDomain": "clear",
+          "tocConstraintRef": "No reproducible verification of the fix in the real build environment",
+          "sixSigmaMetric": "Clean Docker Maven run passes with 0 failures",
+          "hasUi": false,
+          "requirementRefs": ["R3", "R4"]
+        }
+      ]
+    },
+    {
+      "existingEpicId": null,
+      "title": "Close the refuted acceptance criteria on the merged recovery PRs",
+      "jtbd": "When the factory relies on the recovery, registry and leak-guard work, I want the merged changes to actually satisfy the criteria they were accepted against, so that the guarantees are real rather than prose.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complex",
+      "sixSigmaMetric": "Number of refuted acceptance criteria still unmet after the patch (target: 0)",
+      "tocConstraintRef": "Accepted-but-unmet criteria: parallel duplicate packages and prose-only implementations pass review",
+      "sourceIndex": 4,
+      "requirements": [
+        "R1: The numeric tier constants (1.0/1.5/2.5/4.0/5.0/8.0) must appear in exactly one place, with the parallel com.example.registry and com.eneik.registry packages reconciled into the existing com.eneik.factory.registry package.",
+        "R2: The weight model must load from the registry data set docs/factory-2.0/ONTOLOGY_ENTITIES.json so every entity carries its tier and weights, and per-entity base weight above its own maximum must fail deterministically naming only the entity code.",
+        "R3: The run transition history must be implemented as a real migration, entity, repository and tests delivering atomic transition write, crash resume, stall detection and compare-and-swap, not only an ADR.",
+        "R4: The entity leak guard must be a single implementation at scripts/entity_leak_guard.py with the committed blocklist docs/factory-2.0/blocked_hashes.json, salted SHA-256 digests only, failing loudly on missing targets, and wired into the existing audit path.",
+        "R5: The coded entity registry query must resolve from the canonical ontology source and return slot, tier and weights with no real-name field, returning not-found for unknown ids and enumerating exactly ENT-001..ENT-086."
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Reconcile the duplicate registry packages and single-source the tier constants",
+          "roleTag": "BARCAN-TAG-01",
+          "jtbd": "When implementing the registry reconciliation for this epic, I want one registry package and one tier table, so that the epic's outcome of non-duplicated, wired-in registry code is achieved.",
+          "acceptanceCriteria": "Given the repository, When searched for the numeric tier constants, Then they appear in exactly one source location.\nGiven the parallel com.example.registry and com.eneik.registry packages, When the patch is applied, Then the surviving implementation lives under the existing com.eneik.factory.registry package and the duplicates are removed.\nGiven the reconciled package, When the project compiles, Then no dangling references remain.",
+          "leanValue": "essential",
+          "cynefinDomain": "complex",
+          "tocConstraintRef": "Parallel duplicate packages defeating single-source-of-truth",
+          "sixSigmaMetric": "Tier constants defined in exactly one place (1 definition site)",
+          "hasUi": false,
+          "requirementRefs": ["R1"]
+        },
+        {
+          "title": "Load the weight model from the canonical ontology data set with per-entity validation",
+          "roleTag": "BARCAN-TAG-08",
+          "jtbd": "When implementing the weight-model loading for this epic, I want it to read the canonical ontology file and validate per entity, so that the epic's outcome of a real, data-backed weight model is achieved.",
+          "acceptanceCriteria": "Given docs/factory-2.0/ONTOLOGY_ENTITIES.json, When the weight model loads, Then every entity carries a T1/T2/T3 tier with base and maximum weight from the single tier table.\nGiven an entity with an unknown tier or a base weight above its own maximum, When loaded, Then ingestion fails with a deterministic error naming only the entity code.\nGiven a configuration contradicting the canonical tier values, When the application starts, Then validation fails at startup.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Loader accepting caller-supplied maps instead of the real data set",
+          "sixSigmaMetric": "All entities in the canonical data set load with a valid tier (100%)",
+          "hasUi": false,
+          "requirementRefs": ["R2"]
+        },
+        {
+          "title": "Implement run transition history as migration, entity, repository and tests",
+          "roleTag": "BARCAN-TAG-08",
+          "jtbd": "When implementing run transition history for this epic, I want the four runtime criteria realised in code, so that the epic's outcome of a real crash-resumable run history is achieved.",
+          "acceptanceCriteria": "Given a stage completing, When the transition is persisted, Then run id, stage, outcome and duration are written in a single atomic write.\nGiven a crash mid-stage, When the run is reloaded, Then it resumes from the last successful stage without repeating a completed one.\nGiven concurrent writes for the same run, When both persist, Then compare-and-swap prevents a lost update.\nGiven no heartbeat beyond the timeout, When the stall detector runs, Then the run is marked failed with a stall reason.",
+          "leanValue": "essential",
+          "cynefinDomain": "complex",
+          "tocConstraintRef": "Prose-only ADR standing in for an unimplemented runtime guarantee",
+          "sixSigmaMetric": "All four runtime criteria covered by passing tests (4 of 4)",
+          "hasUi": false,
+          "requirementRefs": ["R3"]
+        },
+        {
+          "title": "Consolidate the entity leak guard into the single scripts implementation with the committed blocklist",
+          "roleTag": "BARCAN-TAG-07",
+          "jtbd": "When implementing the leak-guard consolidation for this epic, I want one guard at scripts/entity_leak_guard.py using the committed salted blocklist and wired into the audit path, so that the epic's outcome of a real blind leak guard is achieved.",
+          "acceptanceCriteria": "Given a file containing an injected blocked token, When scripts/entity_leak_guard.py scans it, Then it exits non-zero and reports only file path, line number and hash prefix.\nGiven a clean tree, When the guard scans, Then it exits zero and reports how many files and hashes were compared.\nGiven a scan target that does not exist, When the guard runs, Then it fails loudly with a non-zero status.\nGiven the guard source and docs/factory-2.0/blocked_hashes.json, When inspected, Then only salted SHA-256 digests are present and the duplicate tools/ guard is removed.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Two divergent guards and an absent blocklist defeating the security control",
+          "sixSigmaMetric": "Single guard implementation with a non-placeholder blocklist (1 guard, 0 placeholder digests)",
+          "hasUi": false,
+          "requirementRefs": ["R4"]
+        },
+        {
+          "title": "Resolve coded entity queries from the canonical ontology source",
+          "roleTag": "BARCAN-TAG-02",
+          "jtbd": "When implementing the coded registry query for this epic, I want it to resolve from the canonical ontology and return immutable results, so that the epic's outcome of a truthful coded registry is achieved.",
+          "acceptanceCriteria": "Given a coded id ENT-042, When the registry is queried, Then it returns that entity's slot, tier and weights and no real-name field.\nGiven an unknown coded id, When queried, Then it returns a not-found result rather than an exception.\nGiven the registry is loaded, When all resolvable ids are enumerated, Then the set equals ENT-001..ENT-086 exactly.\nGiven two concurrent reads of the same entity, When both complete, Then both receive equal immutable results.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Fabricated round-robin assignments instead of canonical resolution",
+          "sixSigmaMetric": "Enumerated id set equals ENT-001..ENT-086 exactly (100% match)",
+          "hasUi": false,
+          "requirementRefs": ["R5"]
+        },
+        {
+          "title": "Verify the reconciled criteria across unit, integration and end-to-end checks",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When verifying the refuted-criteria repair for this epic, I want tests proving each criterion now holds, so that the epic's outcome of real guarantees is proven.",
+          "acceptanceCriteria": "Given the single tier table, When unit tests scan for duplicate constants, Then only one definition site is found.\nGiven the canonical ontology data set, When integration tests load the weight model and query the registry, Then all entities resolve with valid tiers and ENT-001..ENT-086.\nGiven the leak guard, When end-to-end tests inject a blocked token and run the guard, Then it exits non-zero and reports only hashes and file references.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "No test proving the refuted criteria are now met",
+          "sixSigmaMetric": "Every refuted criterion has at least one automated test (100%)",
+          "hasUi": false,
+          "requirementRefs": ["R1", "R2", "R3", "R4", "R5"]
+        }
+      ]
+    }
+  ]
+}
