@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import Board from './components/Board.svelte';
 
   /** @typedef {{ id: string, label: string, effectiveWeight: number }} Entity */
   /** @typedef {{ tier: string, ceiling: number, entities: Entity[] }} TierGroup */
@@ -10,7 +11,7 @@
   /** @type {string | null} */
   let error = null;
   let lastRequestedFilter = 'all';
-  let activeFilter = 'all';
+  let activeRequestId = 0;
 
   const filters = [
     { id: 'all', label: 'All tiers' },
@@ -21,9 +22,11 @@
 
   /**
    * Fetch tier groups from the read-only inspector endpoint.
+   * Preserves lastRequestedFilter across failures for retry.
    * @param {string} filter
    */
   async function loadTiers(filter) {
+    const requestId = ++activeRequestId;
     lastRequestedFilter = filter;
     loading = true;
     error = null;
@@ -38,13 +41,20 @@
       }
 
       const payload = await response.json();
+      if (requestId !== activeRequestId) {
+        return;
+      }
       tiers = Array.isArray(payload.tiers) ? payload.tiers : [];
-      activeFilter = filter;
     } catch (cause) {
+      if (requestId !== activeRequestId) {
+        return;
+      }
       error = cause instanceof Error ? cause.message : 'Unknown error while loading tiers';
       tiers = [];
     } finally {
-      loading = false;
+      if (requestId === activeRequestId) {
+        loading = false;
+      }
     }
   }
 
@@ -74,7 +84,12 @@
 <main>
   <section class="controls" aria-label="Inspector filters">
     <label for="tier-filter">Filter by tier</label>
-    <select id="tier-filter" value={activeFilter} on:change={onFilterChange} disabled={loading}>
+    <select
+      id="tier-filter"
+      value={lastRequestedFilter}
+      on:change={onFilterChange}
+      disabled={loading}
+    >
       {#each filters as filter (filter.id)}
         <option value={filter.id}>{filter.label}</option>
       {/each}
@@ -94,36 +109,7 @@
   {:else if tiers.length === 0}
     <p class="status" role="status">No tiers match the current filter.</p>
   {:else}
-    <div class="tier-list">
-      {#each tiers as tier (tier.tier)}
-        <section class="tier-group" aria-labelledby={`tier-${tier.tier}-heading`}>
-          <h2 id={`tier-${tier.tier}-heading`}>
-            {tier.tier}
-            <span class="ceiling">ceiling {tier.ceiling.toFixed(1)}</span>
-          </h2>
-
-          <table>
-            <caption class="visually-hidden">
-              Entities in tier {tier.tier} with their computed effective weights
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col">Entity</th>
-                <th scope="col">Effective weight</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each tier.entities as entity (entity.id)}
-                <tr>
-                  <th scope="row">{entity.label}</th>
-                  <td>{entity.effectiveWeight.toFixed(2)}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </section>
-      {/each}
-    </div>
+    <Board {tiers} />
   {/if}
 </main>
 
@@ -131,6 +117,8 @@
   header.page-header {
     padding: var(--space-4) var(--space-3) var(--space-2);
     border-bottom: 1px solid var(--color-border);
+    box-sizing: border-box;
+    max-width: 100%;
   }
 
   h1 {
@@ -149,6 +137,8 @@
   main {
     padding: var(--space-3);
     max-width: 60rem;
+    width: 100%;
+    box-sizing: border-box;
     margin: 0 auto;
   }
 
@@ -167,6 +157,7 @@
 
   .controls select {
     min-height: 2.75rem;
+    max-width: 100%;
     padding: var(--space-1) var(--space-2);
     font-family: inherit;
     font-size: var(--font-size-base);
@@ -176,6 +167,12 @@
     border-radius: var(--radius-sm);
   }
 
+  .controls select:focus-visible,
+  .status-error button:focus-visible {
+    outline: 0.1875rem solid var(--color-accent);
+    outline-offset: 0.125rem;
+  }
+
   .status {
     display: flex;
     align-items: center;
@@ -183,12 +180,17 @@
     padding: var(--space-3);
     background: var(--color-surface-muted);
     border-radius: var(--radius-sm);
+    box-sizing: border-box;
   }
 
   .status-error {
     flex-direction: column;
     align-items: flex-start;
     color: var(--color-danger);
+  }
+
+  .status-error p {
+    margin: 0;
   }
 
   .status-error button {
@@ -206,6 +208,7 @@
   .spinner {
     width: 1rem;
     height: 1rem;
+    flex-shrink: 0;
     border: 0.125rem solid var(--color-border);
     border-top-color: var(--color-accent);
     border-radius: 50%;
@@ -218,112 +221,13 @@
     }
   }
 
-  .tier-list {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-4);
-  }
-
-  .tier-group {
-    background: var(--color-surface-muted);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-sm);
-    padding: var(--space-3);
-  }
-
-  .tier-group h2 {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: var(--space-2);
-    margin: 0 0 var(--space-2);
-    font-size: var(--font-size-lg);
-  }
-
-  .ceiling {
-    font-size: var(--font-size-sm);
-    font-weight: 400;
-    color: var(--color-text-muted);
-  }
-
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    background: var(--color-surface);
-  }
-
-  th,
-  td {
-    text-align: left;
-    padding: var(--space-2);
-    border-bottom: 1px solid var(--color-border);
-    font-size: var(--font-size-base);
-  }
-
-  tbody tr:last-child th,
-  tbody tr:last-child td {
-    border-bottom: none;
-  }
-
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
-  }
-
   @media (max-width: 48rem) {
+    header.page-header {
+      padding: var(--space-3) var(--space-2) var(--space-2);
+    }
+
     main {
       padding: var(--space-2);
-    }
-
-    .tier-group {
-      padding: var(--space-2);
-    }
-
-    table,
-    thead,
-    tbody,
-    tr,
-    th,
-    td {
-      display: block;
-      width: 100%;
-    }
-
-    thead {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip: rect(0, 0, 0, 0);
-    }
-
-    tbody tr {
-      border-bottom: 1px solid var(--color-border);
-      padding: var(--space-2) 0;
-    }
-
-    tbody tr:last-child {
-      border-bottom: none;
-    }
-
-    th,
-    td {
-      border-bottom: none;
-      padding: var(--space-1) 0;
-      overflow-wrap: anywhere;
-    }
-
-    td::before {
-      content: "Effective weight: ";
-      color: var(--color-text-muted);
-      font-size: var(--font-size-sm);
     }
   }
 </style>
