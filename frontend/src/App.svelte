@@ -176,6 +176,12 @@
     border-radius: var(--radius-sm);
   }
 
+  .controls select:focus-visible,
+  .status-error button:focus-visible {
+    outline: 0.1875rem solid var(--color-accent);
+    outline-offset: 0.125rem;
+  }
+
   .status {
     display: flex;
     align-items: center;
@@ -201,6 +207,10 @@
     border: none;
     border-radius: var(--radius-sm);
     cursor: pointer;
+  }
+
+  .status-error p {
+    margin: 0;
   }
 
   .spinner {
@@ -238,6 +248,7 @@
     gap: var(--space-2);
     margin: 0 0 var(--space-2);
     font-size: var(--font-size-lg);
+    line-height: var(--line-height-base);
   }
 
   .ceiling {
@@ -250,6 +261,7 @@
     width: 100%;
     border-collapse: collapse;
     background: var(--color-surface);
+    table-layout: fixed;
   }
 
   th,
@@ -258,6 +270,11 @@
     padding: var(--space-2);
     border-bottom: 1px solid var(--color-border);
     font-size: var(--font-size-base);
+    overflow-wrap: anywhere;
+  }
+
+  td {
+    font-variant-numeric: tabular-nums;
   }
 
   tbody tr:last-child th,
@@ -296,6 +313,10 @@
       width: 100%;
     }
 
+    table {
+      table-layout: auto;
+    }
+
     thead {
       position: absolute;
       width: 1px;
@@ -324,6 +345,12 @@
       content: "Effective weight: ";
       color: var(--color-text-muted);
       font-size: var(--font-size-sm);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .spinner {
+      animation: none;
     }
   }
 </style>
