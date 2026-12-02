@@ -1,0 +1,38 @@
+{
+  "epics": [
+    {
+      "existingEpicId": "d7d54914-5f29-49cb-b164-cfd118137a92",
+      "title": "Restore main-branch CI green via falsification harness",
+      "jtbd": "When the main branch CI is red because MainBranchTestSuite fails, I want a targeted falsification harness that reproduces and repairs the failing assertions and underlying services, so that main is reliably green and future regressions of the same class are caught before merge.",
+      "kanoClass": "Must-Be",
+      "cynefinDomain": "complicated",
+      "sixSigmaMetric": "100% pass rate across all main-branch CI checks with 0 failing or conflicted reviews",
+      "tocConstraintRef": "Red main-branch CI gate caused by 5 failing or conflicted checks",
+      "sourceIndex": 0,
+      "requirements": [
+        "R1: Diagnose the 5 failing or conflicted checks and build or test errors on main using mvn test without inventing non-existent test classes.",
+        "R2: Repair the failing test assertions, underlying Java services, or build configuration in existing repository files so all existing unit and integration tests pass.",
+        "R3: Verify a clean mvn test execution in Docker Maven and confirm main-branch CI passes without regressions."
+      ],
+      "coverageComplete": true,
+      "slices": [
+        {
+          "title": "Diagnose and repair failing Maven tests and underlying services",
+          "roleTag": "BARCAN-TAG-06",
+          "jtbd": "When implementing the CI falsification and repair pass for this epic, I want to reproduce the 5 failing checks via mvn test and patch the defective services and assertions, so that main-branch CI is restored to green.",
+          "acceptanceCriteria": "Given the current main branch with 5 failing or conflicted checks, When mvn test is executed against the existing repository test suite without inventing new test classes, Then every failing unit and integration test or build error is reproduced and diagnosed.\nGiven the diagnosed service defects and assertion mismatches, When the existing Java services, build configuration, and test assertions are patched, Then all existing unit and integration tests pass cleanly.\nGiven the patched codebase, When mvn test is executed in Docker Maven, Then the build exits 0 with zero test failures and main-branch CI is green.",
+          "leanValue": "essential",
+          "cynefinDomain": "complicated",
+          "tocConstraintRef": "Failing mvn test assertions and service defects across the 5 broken checks",
+          "sixSigmaMetric": "0 test failures and 0 build errors on clean Docker Maven mvn test run",
+          "hasUi": false,
+          "requirementRefs": [
+            "R1",
+            "R2",
+            "R3"
+          ]
+        }
+      ]
+    }
+  ]
+}
