@@ -8,9 +8,59 @@ on:
       - main
 
 jobs:
+  entity-leak-guard:
+    name: Entity Leak Guard (blocking)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Verify guard artefacts are present (fail-closed)
+        run: |
+          set -euo pipefail
+          test -f scripts/entity_leak_guard.py || { echo "::error::entity_leak_guard.py is missing - anonymisation is UNENFORCED"; exit 1; }
+          test -f docs/factory-2.0/blocked_hashes.json || { echo "::error::blocked_hashes.json is missing - anonymisation is UNENFORCED"; exit 1; }
+
+      - name: Run entity leak guard
+        run: |
+          set -euo pipefail
+          python3 scripts/entity_leak_guard.py --root . --blocked-hashes docs/factory-2.0/blocked_hashes.json --report leak-guard-report.json
+
+      - name: Record guard result in run log
+        if: always()
+        run: |
+          echo "=== Entity Leak Guard run log ==="
+          if [ -f leak-guard-report.json ]; then
+            cat leak-guard-report.json
+            python3 - <<'PY'
+import json, sys
+with open('leak-guard-report.json', encoding='utf-8') as fh:
+    report = json.load(fh)
+scanned = report.get('scanned_artifacts', report.get('scanned', 'unknown'))
+findings = report.get('findings', report.get('violations', []))
+print(f"scanned_artifacts={scanned} findings={len(findings) if isinstance(findings, list) else findings}")
+PY
+          else
+            echo "leak-guard-report.json not produced - guard did not complete"
+          fi
+
+      - name: Upload guard report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: leak-guard-report
+          path: leak-guard-report.json
+          if-no-files-found: warn
+
   backend-verification:
     name: Backend Verification
     runs-on: ubuntu-latest
+    needs: entity-leak-guard
     steps:
       - name: Checkout code
         uses: actions/checkout@v4

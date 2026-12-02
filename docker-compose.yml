@@ -1,0 +1,31 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    image: eneik-factory-backend:local
+    ports:
+      - "8080:8080"
+    environment:
+      ENTITY_LEAK_GUARD_ENABLED: "true"
+
+  backend-verify:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    image: eneik-factory-backend:local
+    profiles: ["verify"]
+    environment:
+      ENTITY_LEAK_GUARD_ENABLED: "true"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -euo pipefail
+        if [ "${ENTITY_LEAK_GUARD_ENABLED:-true}" != "true" ]; then
+          echo "WARNING: entity leak guard is DISABLED - anonymisation is UNENFORCED" >&2
+          exit 2
+        fi
+        test -f /app/scripts/entity_leak_guard.py || { echo "entity_leak_guard.py missing - anonymisation is UNENFORCED" >&2; exit 1; }
+        test -f /app/docs/factory-2.0/blocked_hashes.json || { echo "blocked_hashes.json missing - anonymisation is UNENFORCED" >&2; exit 1; }
+        python3 /app/scripts/entity_leak_guard.py --root /app --blocked-hashes /app/docs/factory-2.0/blocked_hashes.json --report /app/leak-guard-report.json
+        echo "entity leak guard passed"
