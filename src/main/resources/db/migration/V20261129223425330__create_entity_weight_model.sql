@@ -8,6 +8,7 @@ CREATE TABLE entity_weight (
     base_weight         NUMERIC(6, 3) NOT NULL,
     max_weight          NUMERIC(6, 3) NOT NULL,
     effective_weight    NUMERIC(6, 3) NOT NULL,
+    created_at          TIMESTAMPTZ   NOT NULL DEFAULT now(),
     updated_at          TIMESTAMPTZ   NOT NULL DEFAULT now(),
     CONSTRAINT pk_entity_weight PRIMARY KEY (entity_id),
     CONSTRAINT ck_entity_weight_tier
@@ -20,7 +21,6 @@ CREATE TABLE entity_weight (
         CHECK (effective_weight <= max_weight),
     CONSTRAINT ck_entity_weight_effective_positive
         CHECK (effective_weight > 0),
-    -- Tier ceilings: the max_weight column may never exceed the tier's hard cap.
     CONSTRAINT ck_entity_weight_tier_ceiling
         CHECK (
             (tier = 'T1' AND max_weight <= 1.5)
@@ -28,6 +28,9 @@ CREATE TABLE entity_weight (
             OR (tier = 'T3' AND max_weight <= 8.0)
         )
 );
+
+CREATE INDEX ix_entity_weight_tier_effective
+    ON entity_weight (tier, effective_weight DESC);
 
 -- Append-only history: a recomputation inserts a new row instead of overwriting
 -- the previous effective weight, so any past ranking decision stays reproducible.
