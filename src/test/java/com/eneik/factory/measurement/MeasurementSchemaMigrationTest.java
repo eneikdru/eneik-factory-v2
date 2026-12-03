@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test;
 class MeasurementSchemaMigrationTest {
 
     private static final String MIGRATION_PATH =
-            "src/main/resources/db/migration/V20261129223435304__create_measurement_evidence_tables.sql";
+            "src/main/resources/db/migration/V20261129223435304__create_pool_evidence_tables.sql";
 
     private static String ddl;
 
@@ -31,7 +31,7 @@ class MeasurementSchemaMigrationTest {
     static void loadMigration() throws IOException {
         try (InputStream in = MeasurementSchemaMigrationTest.class
                 .getClassLoader()
-                .getResourceAsStream("db/migration/V20261129223435304__create_measurement_evidence_tables.sql")) {
+                .getResourceAsStream("db/migration/V20261129223435304__create_pool_evidence_tables.sql")) {
             assertNotNull(in, "migration file must be on the classpath at " + MIGRATION_PATH);
             ddl = new String(in.readAllBytes(), StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
         }
