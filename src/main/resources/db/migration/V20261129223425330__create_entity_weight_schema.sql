@@ -1,29 +1,31 @@
--- Tiered weight model for entities and patterns.
+-- Consolidated tiered weight model for entities and patterns.
 -- Persists tier, base weight, ceiling (max weight) and computed effective weight
 -- so that every ranking decision can be reproduced from stored state.
 
 CREATE TABLE entity_weight (
-    entity_id       VARCHAR(64)   NOT NULL,
-    tier            VARCHAR(2)    NOT NULL,
-    base_weight     NUMERIC(6, 3) NOT NULL,
-    max_weight      NUMERIC(6, 3) NOT NULL,
+    entity_id        VARCHAR(64)   NOT NULL,
+    tier             VARCHAR(2)    NOT NULL,
+    base_weight      NUMERIC(6, 3) NOT NULL,
+    max_weight       NUMERIC(6, 3) NOT NULL,
     effective_weight NUMERIC(6, 3) NOT NULL,
-    created_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at       TIMESTAMPTZ   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at       TIMESTAMPTZ   NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT pk_entity_weight PRIMARY KEY (entity_id),
     CONSTRAINT ck_entity_weight_tier
         CHECK (tier IN ('T1', 'T2', 'T3')),
+    CONSTRAINT ck_entity_weight_base_positive
+        CHECK (base_weight > 0),
     CONSTRAINT ck_entity_weight_base_le_max
         CHECK (base_weight <= max_weight),
     CONSTRAINT ck_entity_weight_effective_le_max
         CHECK (effective_weight <= max_weight),
-    CONSTRAINT ck_entity_weight_base_positive
-        CHECK (base_weight > 0),
+    CONSTRAINT ck_entity_weight_effective_positive
+        CHECK (effective_weight > 0),
     CONSTRAINT ck_entity_weight_tier_ceiling
         CHECK (
-            (tier = 'T1' AND max_weight = 1.5)
-            OR (tier = 'T2' AND max_weight = 4.0)
-            OR (tier = 'T3' AND max_weight = 8.0)
+            (tier = 'T1' AND max_weight <= 1.5)
+            OR (tier = 'T2' AND max_weight <= 4.0)
+            OR (tier = 'T3' AND max_weight <= 8.0)
         )
 );
 
@@ -39,7 +41,7 @@ CREATE TABLE entity_weight_history (
     base_weight      NUMERIC(6, 3) NOT NULL,
     max_weight       NUMERIC(6, 3) NOT NULL,
     effective_weight NUMERIC(6, 3) NOT NULL,
-    recorded_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    recorded_at      TIMESTAMPTZ   NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT pk_entity_weight_history PRIMARY KEY (history_id),
     CONSTRAINT fk_entity_weight_history_entity
         FOREIGN KEY (entity_id) REFERENCES entity_weight (entity_id),
@@ -48,7 +50,13 @@ CREATE TABLE entity_weight_history (
     CONSTRAINT ck_entity_weight_history_base_le_max
         CHECK (base_weight <= max_weight),
     CONSTRAINT ck_entity_weight_history_effective_le_max
-        CHECK (effective_weight <= max_weight)
+        CHECK (effective_weight <= max_weight),
+    CONSTRAINT ck_entity_weight_history_tier_ceiling
+        CHECK (
+            (tier = 'T1' AND max_weight <= 1.5)
+            OR (tier = 'T2' AND max_weight <= 4.0)
+            OR (tier = 'T3' AND max_weight <= 8.0)
+        )
 );
 
 CREATE INDEX ix_entity_weight_history_entity_recorded

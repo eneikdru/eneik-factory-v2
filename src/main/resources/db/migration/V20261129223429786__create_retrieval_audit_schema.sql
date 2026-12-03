@@ -1,48 +1,43 @@
--- Retrieval decision audit schema.
--- Persists every retrieval run and each slot selection with its effective weight
--- and the tie-break that was applied, so calibration and A/B comparison have evidence.
+-- Consolidated retrieval telemetry and audit schema.
+-- Normalized (3NF): run-level facts in retrieval_run, per-slot facts in retrieval_selection.
 
 CREATE TABLE retrieval_run (
-    run_id            VARCHAR(64)  NOT NULL,
-    query_hash        CHAR(64)     NOT NULL,
-    status            VARCHAR(16)  NOT NULL,
-    degraded_reason   VARCHAR(255),
-    failed_slot_id    VARCHAR(32),
-    created_at        TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT pk_retrieval_run PRIMARY KEY (run_id),
-    CONSTRAINT ck_retrieval_run_status
-        CHECK (status IN ('COMPLETED', 'DEGRADED')),
-    CONSTRAINT ck_retrieval_run_degraded
-        CHECK (
-            (status = 'COMPLETED' AND failed_slot_id IS NULL AND degraded_reason IS NULL)
-            OR (status = 'DEGRADED' AND failed_slot_id IS NOT NULL)
-        )
+    id              BIGSERIAL PRIMARY KEY,
+    run_key         VARCHAR(128) NOT NULL UNIQUE,
+    query_hash      CHAR(64),
+    status          VARCHAR(16)  NOT NULL,
+    tie_break       VARCHAR(64),
+    degraded_reason VARCHAR(512),
+    failed_slot_id  VARCHAR(64),
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    CONSTRAINT retrieval_run_status_chk
+        CHECK (status IN ('COMPLETED', 'DEGRADED', 'FAILED'))
 );
-
-CREATE INDEX ix_retrieval_run_created_at ON retrieval_run (created_at);
 
 CREATE TABLE retrieval_selection (
-    selection_id      BIGINT       NOT NULL AUTO_INCREMENT,
-    run_id            VARCHAR(64)  NOT NULL,
-    slot_id           VARCHAR(32)  NOT NULL,
-    tier              VARCHAR(8)   NOT NULL,
-    base_weight       DECIMAL(6,3) NOT NULL,
-    effective_weight  DECIMAL(6,3) NOT NULL,
-    tie_break         VARCHAR(64)  NOT NULL,
-    rank_position     INT          NOT NULL,
-    created_at        TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT pk_retrieval_selection PRIMARY KEY (selection_id),
-    CONSTRAINT fk_retrieval_selection_run
-        FOREIGN KEY (run_id) REFERENCES retrieval_run (run_id)
-        ON DELETE CASCADE,
-    CONSTRAINT uq_retrieval_selection_run_slot UNIQUE (run_id, slot_id),
+    id               BIGSERIAL PRIMARY KEY,
+    run_id           BIGINT           NOT NULL,
+    slot_id          VARCHAR(64)      NOT NULL,
+    tier             VARCHAR(8),
+    base_weight      NUMERIC(6, 3),
+    effective_weight DOUBLE PRECISION NOT NULL,
+    tie_break        VARCHAR(64),
+    rank_position    INTEGER,
+    selected         BOOLEAN          NOT NULL DEFAULT TRUE,
+    failure_reason   VARCHAR(512),
+    created_at       TIMESTAMPTZ      NOT NULL DEFAULT now(),
+    CONSTRAINT retrieval_selection_run_fk
+        FOREIGN KEY (run_id) REFERENCES retrieval_run (id) ON DELETE CASCADE,
+    CONSTRAINT retrieval_selection_run_slot_uq
+        UNIQUE (run_id, slot_id),
     CONSTRAINT ck_retrieval_selection_tier
-        CHECK (tier IN ('T1', 'T2', 'T3')),
-    CONSTRAINT ck_retrieval_selection_weights
-        CHECK (base_weight > 0 AND effective_weight > 0),
+        CHECK (tier IS NULL OR tier IN ('T1', 'T2', 'T3')),
     CONSTRAINT ck_retrieval_selection_rank
-        CHECK (rank_position >= 1)
+        CHECK (rank_position IS NULL OR rank_position >= 1)
 );
 
-CREATE INDEX ix_retrieval_selection_run_weight
-    ON retrieval_selection (run_id, effective_weight DESC, rank_position ASC);
+CREATE INDEX retrieval_selection_run_weight_idx
+    ON retrieval_selection (run_id, effective_weight DESC, slot_id);
+
+CREATE INDEX retrieval_run_created_at_idx
+    ON retrieval_run (created_at);
