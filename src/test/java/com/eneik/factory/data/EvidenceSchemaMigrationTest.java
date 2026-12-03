@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 class EvidenceSchemaMigrationTest {
 
     private static final String MIGRATION =
-            "db/migration/V20261129223435304__evidence_pool_dispatch_and_ab_outcome.sql";
+            "db/migration/V20261129223435304__measurement_evidence_schema.sql";
 
     private String readMigration() throws IOException {
         try (InputStream in = getClass().getClassLoader().getResourceAsStream(MIGRATION)) {
