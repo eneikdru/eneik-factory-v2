@@ -1,5 +1,7 @@
 package com.eneik.factory.weight;
 
+import org.springframework.stereotype.Component;
+
 /**
  * The single canonical calculator for effective weight.
  *
@@ -13,16 +15,17 @@ package com.eneik.factory.weight;
  *
  * <p>This class is stateless and therefore safe to share.
  */
+@Component
 public final class EffectiveWeightCalculator {
 
     /**
      * Computes the effective weight for a tier and a multiplier.
      *
      * @param tier       the tier whose base weight and ceiling apply; must not be null
-     * @param multiplier the positive multiplier; must not be null and must be &gt;= 0
+     * @param multiplier the non-negative finite multiplier; must not be null
      * @return the clamped effective weight, never above {@code tier.ceiling()}
      * @throws WeightValidationException if the tier is null, the multiplier is null,
-     *                                   or the multiplier is negative
+     *                                   non-finite, or negative
      */
     public double compute(Tier tier, Double multiplier) {
         if (tier == null) {
@@ -37,6 +40,10 @@ public final class EffectiveWeightCalculator {
         if (multiplier < 0.0d) {
             throw new WeightValidationException("multiplier", "multiplier must not be negative");
         }
+        if (multiplier == 0.0d) {
+            // Normalize -0.0d to +0.0d so results are bit-identical.
+            return 0.0d;
+        }
 
         double raw = tier.baseWeight() * multiplier;
         double ceiling = tier.ceiling();
@@ -46,5 +53,17 @@ public final class EffectiveWeightCalculator {
             return ceiling;
         }
         return raw;
+    }
+
+    /**
+     * Resolves the tier by name and computes the effective weight.
+     *
+     * @param tierName   the tier name ({@code T1}, {@code T2}, or {@code T3})
+     * @param multiplier the non-negative finite multiplier; must not be null
+     * @return the clamped effective weight, never above the tier's ceiling
+     * @throws WeightValidationException if the tier is invalid or the multiplier is invalid
+     */
+    public double compute(String tierName, Double multiplier) {
+        return compute(Tier.fromName(tierName), multiplier);
     }
 }

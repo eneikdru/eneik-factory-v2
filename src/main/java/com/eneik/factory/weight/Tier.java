@@ -33,4 +33,24 @@ public enum Tier {
     public double ceiling() {
         return ceiling;
     }
+
+    /**
+     * Resolves a tier from its canonical name (case-insensitive).
+     *
+     * @param name tier name such as {@code T1}, {@code T2}, or {@code T3}
+     * @return the matching {@link Tier}
+     * @throws WeightValidationException if {@code name} is null, blank, or unknown
+     */
+    public static Tier fromName(String name) {
+        if (name == null || name.isBlank()) {
+            throw new WeightValidationException("tier", "tier must not be null or blank");
+        }
+        String normalized = name.trim().toUpperCase();
+        for (Tier tier : values()) {
+            if (tier.name().equals(normalized)) {
+                return tier;
+            }
+        }
+        throw new WeightValidationException("tier", "unknown tier: " + name);
+    }
 }
