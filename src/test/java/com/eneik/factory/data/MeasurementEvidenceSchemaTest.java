@@ -25,7 +25,7 @@ class MeasurementEvidenceSchemaTest {
 
     private String migrationSql() throws IOException {
         try (InputStream in = getClass().getClassLoader().getResourceAsStream(
-                "db/migration/V20261129223435304__create_measurement_evidence_schema.sql")) {
+                "db/migration/V20261129223435304__create_pool_evidence_tables.sql")) {
             assertNotNull(in, "migration resource must be on the test classpath");
             return new String(in.readAllBytes(), StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
         }

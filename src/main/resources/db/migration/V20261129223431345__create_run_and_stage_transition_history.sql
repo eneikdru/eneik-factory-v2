@@ -1,17 +1,20 @@
 -- Run and stage-transition history for durable run persistence.
--- One authoritative history: resume, diagnosis and stall detection all read from here.
+-- Unified schema: run, run_stage_transition, stage_transition, and run_history.
 
 CREATE TABLE run (
-    id              UUID            NOT NULL,
-    status          VARCHAR(32)     NOT NULL,
-    current_stage   VARCHAR(128),
-    last_heartbeat_at TIMESTAMP WITH TIME ZONE,
-    failure_reason  VARCHAR(64),
-    version         BIGINT          NOT NULL DEFAULT 0,
-    created_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    id                  UUID            NOT NULL,
+    status              VARCHAR(32)     NOT NULL,
+    current_stage       VARCHAR(128),
+    last_success_stage  VARCHAR(128),
+    attempt             INTEGER         NOT NULL DEFAULT 0,
+    last_heartbeat_at   TIMESTAMP WITH TIME ZONE,
+    failure_reason      VARCHAR(64),
+    version             BIGINT          NOT NULL DEFAULT 0,
+    created_at          TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at          TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT pk_run PRIMARY KEY (id),
-    CONSTRAINT ck_run_status CHECK (status IN ('PENDING', 'RUNNING', 'COMPLETED', 'FAILED', 'STALLED')),
+    CONSTRAINT ck_run_status CHECK (status IN ('PENDING', 'RUNNING', 'SUCCEEDED', 'COMPLETED', 'FAILED', 'STALLED')),
+    CONSTRAINT ck_run_attempt_non_negative CHECK (attempt >= 0),
     CONSTRAINT ck_run_failure_reason CHECK (
         failure_reason IS NULL OR failure_reason IN ('STALL', 'ERROR', 'CANCELLED')
     )
@@ -37,3 +40,38 @@ CREATE TABLE run_stage_transition (
 );
 
 CREATE INDEX ix_run_stage_transition_run_recorded ON run_stage_transition (run_id, recorded_at);
+
+CREATE TABLE stage_transition (
+    id              BIGSERIAL PRIMARY KEY,
+    run_id          UUID NOT NULL REFERENCES run (id) ON DELETE CASCADE,
+    stage           VARCHAR(128) NOT NULL,
+    attempt         INTEGER NOT NULL DEFAULT 0,
+    outcome         VARCHAR(32) NOT NULL,
+    duration_millis BIGINT NOT NULL,
+    recorded_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT stage_transition_outcome_check CHECK (
+        outcome IN ('STARTED', 'SUCCEEDED', 'FAILED', 'SKIPPED')
+    ),
+    CONSTRAINT stage_transition_duration_non_negative CHECK (duration_millis >= 0),
+    CONSTRAINT stage_transition_attempt_non_negative CHECK (attempt >= 0),
+    CONSTRAINT stage_transition_unique_attempt UNIQUE (run_id, stage, attempt)
+);
+
+CREATE INDEX stage_transition_run_recorded_idx
+    ON stage_transition (run_id, recorded_at);
+
+CREATE TABLE run_history (
+    run_id                VARCHAR(64)  NOT NULL,
+    status                VARCHAR(32)  NOT NULL,
+    last_successful_stage VARCHAR(128),
+    version               BIGINT       NOT NULL DEFAULT 0,
+    heartbeat_at          TIMESTAMP WITH TIME ZONE,
+    started_at            TIMESTAMP WITH TIME ZONE NOT NULL,
+    updated_at            TIMESTAMP WITH TIME ZONE NOT NULL,
+    failure_reason        VARCHAR(512),
+    CONSTRAINT pk_run_history PRIMARY KEY (run_id),
+    CONSTRAINT ck_run_history_status CHECK (status IN ('RUNNING', 'COMPLETED', 'FAILED', 'STALLED'))
+);
+
+CREATE INDEX ix_run_history_status_heartbeat
+    ON run_history (status, heartbeat_at);
